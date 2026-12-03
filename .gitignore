@@ -1,0 +1,13 @@
+# renders, intermediates, and user working directories
+pieces/
+references/
+**/frames/
+**/renders/
+**/review/*-vs-ref.*
+node_modules/
+__pycache__/
+.DS_Store
+*.mp4
+# built files (tools/build.mjs makes them from src/ + kit/ + the style)
+skills/**/index.html
+skills/**/review/

@@ -1,0 +1,30 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "animate",
+  "displayName": "Animate",
+  "version": "1.0.0",
+  "description": "Make short procedural animations in any style (explainers, histories, product reels, stories) as deterministic single-file canvas videos rendered to MP4, with 7 built-in styles, reference style transfer, multi-agent scene building, and measured review.",
+  "logo": "assets/logo.svg",
+  "author": {
+    "name": "indrampd",
+    "url": "https://github.com/indrampd"
+  },
+  "homepage": "https://github.com/indrampd/animate",
+  "repository": "https://github.com/indrampd/animate",
+  "license": "MIT",
+  "keywords": [
+    "animation",
+    "canvas",
+    "video",
+    "explainer",
+    "storyboard",
+    "procedural",
+    "motion-graphics",
+    "style-transfer"
+  ],
+  "suggestedPrompts": [
+    "Create a 45-second 9:16 cut-paper explainer animation with story, look, and storyboard check-ins",
+    "Build an isometric product reel from my website URL with multi-format 9:16 and 16:9 export",
+    "Create a reusable custom animation style kit matched from my reference images"
+  ]
+}
