@@ -31,9 +31,12 @@ Ask only what you can't infer from the request. `ask_question` takes up to 4 que
    - An existing character (describe it)
    - No hero — the subject itself is the constant
 
-6. **Music: do you have your own track?**
-   - No — compose the score in code, cut to a 120 BPM grid *(recommended unless they have one)*
-   - Yes — a file (WAV / MP3 / M4A) they own or licensed. Ask for its path, the part to use (start time) and the BPM if they know it. Then SKILL.md → Music: `tools/beats.mjs` maps its beats, the cuts follow the song, and export uses the track (the score adds sound effects only). Never fetch music from a site the user didn't point to.
+6. **Music & Scoring:**
+   - **Procedural Score + SFX (kode penuh)** — musik dan SFX disintesis di `src/score.js` pada grid 120 BPM *(recommended jika tidak punya track sendiri)*
+   - **BGM + SFX Prosedural (`mode: "replace"`)** — track audio milik user (WAV / MP3 / M4A) sebagai musik utama, `src/score.js` hanya mengisi SFX (`to = 's'`). Tanyakan path file, `start` (detik mulai), dan BPM jika tahu (`tools/beats.mjs`)
+   - **Keduanya / Hybrid (`mode: "hybrid"`)** — BGM milik user sebagai alas suasana + `src/score.js` tetap menyumbang motif/pad/riser (`to = 'm'`) dan SFX (`to = 's'`), dicampur dengan kontrol gain & opsi *sidechain ducking* (`duck: true`). Jika BGM ritmis (dan tanpa narasi), `beats.mjs` menyelaraskan BPM & grid; jika BGM ambient atau memakai voice-over, clock ikut cerita/voice
+   - **Tanpa Musik (`mode: "sfx-only"`)** — hanya SFX prosedural ringan (dan voice-over jika dipilih), tanpa BGM maupun musik pengiring
+   *(Jangan pernah mengunduh musik dari situs yang tidak diminta user.)*
 
 7. **Is it about a product, app or site — should the video show the real thing?** *(ask only when the subject is a product)*
    - Yes — real screenshots and the logo: ask for the URL (`tools/capture.mjs` screenshots it) and any logo / brand files. SKILL.md → Assets. *(recommended for a product reel)*

@@ -298,7 +298,7 @@ if (T.acts && T.acts.length) {
   }
   if (gift && peak && mix) rule(gift.p90 >= peak.p90 + 1, `gift p90 >= peak p90 + 1 dB (${gift.p90.toFixed(1)} vs ${peak.p90.toFixed(1)}): the busiest moment is not the loudest`);
   if (silence && peak && mix) rule(silence.med <= peak.med - 15, `silence median <= peak median - 15 dB (${silence.med.toFixed(1)} vs ${peak.med.toFixed(1)})`);
-  if (journey && gift && music && T.narration?.length) rule(journey.mus >= gift.mus - 8, `journey music stays present under the voice: median >= gift - 8 dB (${journey.mus.toFixed(1)} vs ${gift.mus.toFixed(1)})`);
+  if (journey && gift && music && T.narration?.length && PIECE.music?.mode !== 'sfx-only') rule(journey.mus >= gift.mus - 8, `journey music stays present under the voice: median >= gift - 8 dB (${journey.mus.toFixed(1)} vs ${gift.mus.toFixed(1)})`);
   if (peak && T.cuts.length && !T.morphs?.length) rule(rows.every((r) => r === peak || peak.cps > r.cps), `peak has the highest cut rate (${peak.cps.toFixed(2)}/s)`);
   else if (peak) console.log(`  info  no cut-rate rule (no hard cuts, or eras joined by morphs): peak motion ${peak.motion.toFixed(1)} vs max other ${Math.max(...rows.filter((r) => r !== peak).map((r) => r.motion)).toFixed(1)} (pixel motion includes noise/boil, so it is not a rule here)`);
   if (gift) rule(gift.cps <= 0.5, `gift is held: <= 0.5 cuts/s (${gift.cps.toFixed(2)})`);
@@ -392,7 +392,8 @@ if (fs.existsSync(WAV)) {
   const num = (re) => { const m = eb.match(re); return m ? Number(m[1]) : null; };
   const I = num(/Integrated loudness:[\s\S]*?I:\s+(-?[\d.]+) LUFS/), LRA = num(/Loudness range:[\s\S]*?LRA:\s+(-?[\d.]+) LU/), TP = num(/True peak:[\s\S]*?Peak:\s+(-?[\d.]+) dBFS/);
   const gift = (T.acts || []).find((a) => a.role === 'gift');
-  console.log(SOUND_WAV === SCORE_WAV ? '\nSOUND (the payoff window on the score without the voice: renders/audio-score.wav; loudness on the mix)' : '\nSOUND (mix: renders/audio.wav)');
+  const musicMode = PIECE.music?.mode || (PIECE.music?.file ? 'replace' : 'score');
+  console.log(SOUND_WAV === SCORE_WAV ? `\nSOUND (score without voice: renders/audio-score.wav, mode: ${musicMode}; loudness on mix)` : `\nSOUND (mix: renders/audio.wav, mode: ${musicMode})`);
   console.log(`  loudest 100ms window: ${(L / 10).toFixed(1)}s (${db[L].toFixed(1)} dBFS)${gift ? ` - ${L / 10 >= gift.t0 && L / 10 < gift.t1 ? 'in' : 'NOT in'} the payoff act ${gift.t0}-${gift.t1}s` : ''}`);
   console.log(`  silence before it: ${(best / 10).toFixed(1)}s at <= -40 dBFS${best ? ` ending ${((bestEnd + 1) / 10).toFixed(1)}s` : ''} in the 2s before (craft.md wants 0.5-4s when the story has a turn)`);
   console.log(`  loudness: ${I != null ? I.toFixed(1) + ' LUFS integrated' : 'n/a'}, range ${LRA != null ? LRA.toFixed(1) + ' LU' : 'n/a'}, true peak ${TP != null ? TP.toFixed(1) + ' dBFS' : 'n/a'} (phone target about -16 to -14 LUFS, peak <= -1)`);

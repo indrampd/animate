@@ -12,8 +12,10 @@
 // formats:  --format 1:1 renders one other format (the page reads ?format=); --formats 9:16,1:1,16:9 renders each
 //            (frames-<w>x<h>/ and renders/final-<w>x<h>.mp4 for every format but the piece's main one)
 // blur:     --blur 4 averages 4 sub-frames per frame (a 180-degree shutter) — styles on 1s only (STYLE.ones)
-// music:    piece.json "music": { "file": "audio/track.wav", "start": 0, "gain": 0, "fade": 0.5 } — the user's track
-//           replaces the synthesized music; the score's sfx bus is mixed on top, then loudness to -14 LUFS
+// music:    piece.json "music": { "file": "audio/track.wav", "mode": "replace|hybrid|sfx-only", "start": 0, "gain": 0, "scoreGain": 0, "sfxGain": 0, "duck": false, "fadeIn": 0, "fade": 0.5, "loop": false, "silenceDip": false }
+//           - replace (default when file is set): user's track replaces synthesized music; score's sfx bus is mixed on top
+//           - hybrid: user's track (BGM) + synthesized music stem (stem-score) + sfx stem, with separate gains & optional sidechain ducking
+//           - sfx-only: no music/BGM; keeps only the score's sfx stem (ideal for minimal narrated explainers)
 // voice:    piece.json "voice": { "file": "voice/voice.wav", "music": -14, "gain": 0 } — the voice-over (tools/voice.mjs)
 //           over the score: the score at "music" dB, ducked a little more while the voice speaks, then -14 LUFS
 //
@@ -70,7 +72,7 @@ await probe.goto(url);
 await probe.waitForFunction(() => window.TIMELINE);
 const meta = await probe.evaluate(() => {
   const T = window.TIMELINE;
-  return { frames: T.frames, fps: T.fps, width: T.width || 1080, height: T.height || 1080, narration: T.narration || null, gpu: !!T.gpu, aspect: T.aspect || null };
+  return { frames: T.frames, fps: T.fps, width: T.width || 1080, height: T.height || 1080, narration: T.narration || null, acts: T.acts || null, gpu: !!T.gpu, aspect: T.aspect || null };
 });
 await probe.close();
 if (meta.gpu || flag('gpu')) {
@@ -142,18 +144,81 @@ if (!flag('no-audio')) {
     for (const [name, data] of Object.entries(stems)) fs.writeFileSync(path.join(RENDERS, `stem-${name}.wav`), Buffer.from(data, 'base64'));
     console.log(`stems written: ${Object.keys(stems).map((n) => `stem-${n}.wav`).join(', ')} in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
   }
-  // the user's own track replaces the synthesized music: track window + the score's sfx stem, loudness-normalised
+  // music modes: 'score' (default, no music obj), 'replace' (BGM replaces stem-music), 'hybrid' (BGM + stem-music + stem-sfx), 'sfx-only' (stem-sfx only)
   const M = PIECE_JSON.music;
-  if (M && M.file) {
-    const track = path.resolve(ROOT, M.file), dur = meta.frames / meta.fps, fade = M.fade ?? 0.5, sfx = path.join(RENDERS, 'stem-sfx.wav');
-    if (!fs.existsSync(track)) { console.error('music file not found:', track); process.exit(1); }
-    const chain = `[0:a]aresample=48000,aformat=channel_layouts=stereo,volume=${M.gain ?? 0}dB,afade=t=out:st=${Math.max(0, dur - fade)}:d=${fade}`;
-    const inputs = ['-ss', String(M.start ?? 0), '-t', String(dur), '-i', track, ...(fs.existsSync(sfx) ? ['-i', sfx] : [])];
-    const graph = fs.existsSync(sfx) ? `${chain}[m];[1:a]aresample=48000,aformat=channel_layouts=stereo[s];[m][s]amix=inputs=2:normalize=0:duration=first,loudnorm=I=-14:TP=-1.5:LRA=11[o]` : `${chain},loudnorm=I=-14:TP=-1.5:LRA=11[o]`;
-    let r = spawnSync('ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', ...inputs, '-filter_complex', graph, '-map', '[o]', '-ar', '48000', '-t', String(dur), wavPath], { stdio: 'inherit' });
-    if (r.status !== 0) { console.error('music mix failed'); process.exit(1); }
-    r = spawnSync('ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', '-ss', String(M.start ?? 0), '-t', String(dur), '-i', track, '-filter_complex', `${chain}[o]`, '-map', '[o]', path.join(RENDERS, 'stem-music.wav')], { stdio: 'inherit' });
-    console.log(`music: ${path.basename(track)} from ${M.start ?? 0}s, ${dur.toFixed(2)}s${fs.existsSync(sfx) ? ' + the score\'s sfx stem' : ''}, loudness -14 LUFS -> audio.wav`);
+  if (M && typeof M === 'object') {
+    const mode = M.mode || (M.file ? 'replace' : 'score');
+    const dur = meta.frames / meta.fps;
+    const sfx = path.join(RENDERS, 'stem-sfx.wav'), scoreMusic = path.join(RENDERS, 'stem-score.wav'), stemMusic = path.join(RENDERS, 'stem-music.wav');
+    if (fs.existsSync(stemMusic)) fs.copyFileSync(stemMusic, scoreMusic);
+    if (mode === 'sfx-only') {
+      if (!fs.existsSync(sfx)) { console.error('sfx-only mode requires stem-sfx.wav'); process.exit(1); }
+      const sfxGain = M.sfxGain ?? M.gain ?? 0;
+      const r = spawnSync('ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', '-i', sfx,
+        '-af', `aresample=48000,aformat=channel_layouts=stereo,volume=${sfxGain}dB,loudnorm=I=-14:TP=-1.5:LRA=11`, '-ar', '48000', '-t', String(dur), wavPath], { stdio: 'inherit' });
+      if (r.status !== 0) { console.error('sfx-only mix failed'); process.exit(1); }
+      // write silent stem-music.wav so review.mjs sees zero music bus
+      spawnSync('ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', `anullsrc=r=48000:cl=stereo:d=${dur}`, stemMusic], { stdio: 'inherit' });
+      console.log(`music: sfx-only (${dur.toFixed(2)}s, loudness -14 LUFS) -> audio.wav`);
+    } else if (M.file && (mode === 'replace' || mode === 'hybrid')) {
+      const track = path.resolve(ROOT, M.file), fadeIn = M.fadeIn ?? 0, fade = M.fade ?? 0.5, start = M.start ?? 0;
+      if (!fs.existsSync(track)) { console.error('music file not found:', track); process.exit(1); }
+      const bgmGain = M.gain ?? (mode === 'hybrid' ? -6 : 0), scoreGain = M.scoreGain ?? 0, sfxGain = M.sfxGain ?? 0;
+      // prepare BGM stem (handles optional looping for short tracks, start offset, fades, and optional silence-act dips)
+      const stemBgm = path.join(RENDERS, 'stem-bgm.wav');
+      const trackProbe = spawnSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=noprint_wrappers=1:nokey=1', track], { encoding: 'utf8' });
+      const trackDur = Number((trackProbe.stdout || '').trim()) || 0;
+      const needLoop = !!M.loop && trackDur > 0 && (trackDur - start) < dur - 0.05;
+      const bgmInputs = needLoop && start <= 0 ? ['-stream_loop', '-1', '-i', track] : ['-ss', String(start), '-i', track];
+      const filters = ['aresample=48000', 'aformat=channel_layouts=stereo'];
+      if (needLoop && start > 0) {
+        const segSamples = Math.max(4800, Math.round((trackDur - start) * 48000));
+        filters.push(`aloop=loop=-1:size=${segSamples}`);
+      }
+      filters.push(`atrim=0:${dur}`, 'asetpts=PTS-STARTPTS', `volume=${bgmGain}dB`);
+      if (fadeIn > 0) filters.push(`afade=t=in:st=0:d=${fadeIn}`);
+      if (fade > 0) filters.push(`afade=t=out:st=${Math.max(0, dur - fade)}:d=${fade}`);
+      if (M.silenceDip != null && M.silenceDip !== false && Array.isArray(meta.acts)) {
+        const dipDb = typeof M.silenceDip === 'number' ? M.silenceDip : -36;
+        const dipAmp = (10 ** (dipDb / 20)).toFixed(6), ramp = 0.12;
+        const silenceActs = meta.acts.filter((a) => a.role === 'silence' && a.t1 > a.t0);
+        if (silenceActs.length) {
+          let expr = '1';
+          for (const a of silenceActs) {
+            const t0 = a.t0.toFixed(3), t1 = a.t1.toFixed(3), t0r = Math.min(a.t1, a.t0 + ramp).toFixed(3), t1r = Math.max(a.t0, a.t1 - ramp).toFixed(3);
+            expr = `if(between(t,${t0},${t1}),if(lt(t,${t0r}),1-(1-${dipAmp})*(t-${t0})/${ramp},if(gt(t,${t1r}),${dipAmp}+(1-${dipAmp})*(t-${t1r})/${ramp},${dipAmp})),${expr})`;
+          }
+          filters.push(`volume=eval=frame:volume='${expr}'`);
+        }
+      }
+      let r = spawnSync('ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', ...bgmInputs, '-af', filters.join(','), '-ar', '48000', '-t', String(dur), stemBgm], { stdio: 'inherit' });
+      if (r.status !== 0) { console.error('bgm prepare failed'); process.exit(1); }
+
+      const hasScore = mode === 'hybrid' && fs.existsSync(scoreMusic);
+      const hasSfx = fs.existsSync(sfx);
+      // build stem-music.wav (BGM alone in replace; BGM + procedural score in hybrid, with optional sidechain duck)
+      if (hasScore) {
+        const dk = typeof M.duck === 'object' && M.duck ? M.duck : {};
+        const useDuck = !!M.duck;
+        const gMusic = useDuck
+          ? `[0:a]aresample=48000,aformat=channel_layouts=stereo,apad=pad_dur=0.5[bgm];[1:a]aresample=48000,aformat=channel_layouts=stereo,volume=${scoreGain}dB,apad=pad_dur=0.5,asplit=2[sc][sck];` +
+            `[bgm][sck]sidechaincompress=threshold=${dk.threshold ?? 0.025}:ratio=${dk.ratio ?? 3.5}:attack=${dk.attack ?? 20}:release=${dk.release ?? 300}[bgmd];` +
+            `[bgmd][sc]amix=inputs=2:normalize=0:duration=first,atrim=0:${dur},asetpts=PTS-STARTPTS[m]`
+          : `[0:a]aresample=48000,aformat=channel_layouts=stereo,apad=pad_dur=0.5[bgm];[1:a]aresample=48000,aformat=channel_layouts=stereo,volume=${scoreGain}dB,apad=pad_dur=0.5[sc];` +
+            `[bgm][sc]amix=inputs=2:normalize=0:duration=first,atrim=0:${dur},asetpts=PTS-STARTPTS[m]`;
+        r = spawnSync('ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', '-i', stemBgm, '-i', scoreMusic, '-filter_complex', gMusic, '-map', '[m]', '-ar', '48000', '-t', String(dur), stemMusic], { stdio: 'inherit' });
+        if (r.status !== 0) { console.error('hybrid music bus failed'); process.exit(1); }
+      } else {
+        fs.copyFileSync(stemBgm, stemMusic);
+      }
+      const mixArgs = ['-i', stemMusic, ...(hasSfx ? ['-i', sfx] : [])];
+      const mixGraph = hasSfx
+        ? `[0:a]aresample=48000,aformat=channel_layouts=stereo,apad=pad_dur=0.5[m];[1:a]aresample=48000,aformat=channel_layouts=stereo,volume=${sfxGain}dB,apad=pad_dur=0.5[s];[m][s]amix=inputs=2:normalize=0:duration=first,atrim=0:${dur},asetpts=PTS-STARTPTS,loudnorm=I=-14:TP=-1.5:LRA=11[o]`
+        : `[0:a]aresample=48000,aformat=channel_layouts=stereo,loudnorm=I=-14:TP=-1.5:LRA=11[o]`;
+      r = spawnSync('ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', ...mixArgs, '-filter_complex', mixGraph, '-map', '[o]', '-ar', '48000', '-t', String(dur), wavPath], { stdio: 'inherit' });
+      if (r.status !== 0) { console.error('music mix failed'); process.exit(1); }
+      console.log(`music (${mode}): ${path.basename(track)} from ${start}s${needLoop ? ' (looped)' : ''}, ${dur.toFixed(2)}s${hasScore ? ' + stem-score' : ''}${hasSfx ? ' + stem-sfx' : ''}, loudness -14 LUFS -> audio.wav`);
+    }
   }
   // the voice-over on top of whatever the score (or the track) became
   const V = PIECE_JSON.voice;
@@ -161,10 +226,10 @@ if (!flag('no-audio')) {
     const vo = path.resolve(ROOT, V.file), dur = meta.frames / meta.fps, mixIn = path.join(RENDERS, 'audio-score.wav');
     if (!fs.existsSync(vo)) { console.error('voice file not found:', vo, '(run tools/voice.mjs)'); process.exit(1); }
     fs.copyFileSync(wavPath, mixIn);
-    const graph = `[1:a]aresample=48000,aformat=channel_layouts=stereo,volume=${V.gain ?? 0}dB,apad,asplit=2[v][k];` +
-      `[0:a]aresample=48000,aformat=channel_layouts=stereo,volume=${V.music ?? -14}dB[s];` +
+    const graph = `[1:a]aresample=48000,aformat=channel_layouts=stereo,volume=${V.gain ?? 0}dB,apad=pad_dur=0.5,asplit=2[v][k];` +
+      `[0:a]aresample=48000,aformat=channel_layouts=stereo,volume=${V.music ?? -14}dB,apad=pad_dur=0.5[s];` +
       `[s][k]sidechaincompress=threshold=0.02:ratio=4:attack=30:release=400[d];` +
-      `[d][v]amix=inputs=2:normalize=0:duration=first,loudnorm=I=-14:TP=-1.5:LRA=11[o]`;
+      `[d][v]amix=inputs=2:normalize=0:duration=first,atrim=0:${dur},asetpts=PTS-STARTPTS,loudnorm=I=-14:TP=-1.5:LRA=11[o]`;
     let r = spawnSync('ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', '-i', mixIn, '-i', vo, '-filter_complex', graph, '-map', '[o]', '-ar', '48000', '-t', String(dur), wavPath], { stdio: 'inherit' });
     if (r.status !== 0) { console.error('voice mix failed'); process.exit(1); }
     r = spawnSync('ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', '-i', vo, '-af', 'apad', '-ar', '48000', '-ac', '2', '-t', String(dur), path.join(RENDERS, 'stem-voice.wav')], { stdio: 'inherit' });
@@ -209,7 +274,7 @@ if (!flag('no-mux') && !onlyAudio && full) {
 if (onlyAudio && !flag('no-mux') && fs.existsSync(finalFile)) {
   const tmp = path.join(RENDERS, `final-remux${SUFFIX}.mp4`);
   const r = spawnSync('ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', '-i', finalFile, '-i', wavPath,
-    '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-shortest', '-movflags', '+faststart', tmp], { stdio: 'inherit' });
+    '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-t', String(meta.frames / meta.fps), '-movflags', '+faststart', tmp], { stdio: 'inherit' });
   if (r.status !== 0) { console.error('remux failed'); process.exit(1); }
   fs.renameSync(tmp, finalFile);
   console.log('remuxed the new audio into', finalFile);

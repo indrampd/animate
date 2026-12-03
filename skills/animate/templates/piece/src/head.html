@@ -27,7 +27,7 @@ const _reqFmt = new URLSearchParams(location.search).get('format');
 const FORMAT = FORMATS[_reqFmt] ? _reqFmt : '9:16';   // the piece's main format first
 const FPS = 24, [W, H] = FORMATS[FORMAT];
 { const cv = document.getElementById('c'); cv.width = W; cv.height = H; }
-// a supplied music track: tools/beats.mjs writes beats.json and build.mjs injects it as BEATS (see SKILL.md -> Music)
+// clock: rhythmic BGM (beats.json -> BEATS) supplies BPM & GRID0; ambient BGM (no beats.json) or composed score defaults to 120 BPM from 0 (voice pieces cue from VOICE)
 const BPM = typeof BEATS !== 'undefined' ? BEATS.bpm : 120, GRID0 = typeof BEATS !== 'undefined' ? BEATS.offset : 0;
 const BEAT = 60 / BPM, E8 = BEAT / 2, E16 = BEAT / 4;   // at 120 BPM: 0.5 / 0.25 / 0.125s = 12 / 6 / 3 frames
 const DURATION = 8.0;

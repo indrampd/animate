@@ -75,14 +75,36 @@ Ask at intake (question 3). With a voice, **the voice is the clock**: each beat 
 6. `piece.json`: `"voice": { "file": "voice/voice.wav", "music": -12 }`. Export mixes the voice over the score (the score at `music` dB, ducked further while the voice speaks) to −14 LUFS. Review judges the story arc and the payoff window on the score alone (`renders/audio-score.wav`; a voice is louder than any hit) and the voice with its NARRATION check.
 7. **Re-takes and script edits:** replace a line's file (or edit its text), rerun `voice.mjs`, rebuild: scenes cued from `VOICE` move with it. A changed word can orphan a cue that points at it; check those beats.
 
-## Music: the user's own track (optional)
+## Music, Scoring & BGM (optional)
 
-Ask at intake (question 6). Without a track the score is composed in code on a 120 BPM grid. With one:
-1. Put it in the piece: `pieces/<name>/audio/track.wav` (WAV, MP3 or M4A), and in `piece.json`: `"music": { "file": "audio/track.wav", "start": 12.0, "gain": 0, "fade": 0.5 }` (`start` = where in the song the piece begins).
-2. `node tools/beats.mjs pieces/<name>/audio/track.wav pieces/<name> --start 12 --dur <piece length>` → `beats.json`: the tempo, the first beat, every beat and bar, the strongest hits, the loudest moment and the drops. Pass `--bpm 128` if the user knows the tempo; check its "other tempos" line otherwise (double / half / two-thirds time is the usual miss).
-3. The build injects it as `BEATS`; the starter head reads `BPM` and `GRID0` from it, and `onBeat(t)` snaps a time to the song's 8th grid. Put cuts, morphs and cues on `onBeat(...)`. **The song decides the arc:** put the turn on a drop (`BEATS.quiet`) and the payoff on its loudest hit (`BEATS.loudest`, `BEATS.hits`), not where a composed score would have put them.
-4. The score (`src/score.js`) keeps only sound effects (`to = 's'`): export replaces the music bus with the track, mixes the sfx stem on top and normalises to −14 LUFS. Review's grid uses `TIMELINE.gridOffset`; its SOUND section says whether the loudest moment lands in the payoff act.
-5. The browser preview still plays the composed score (no audio files in the page); the export has the track.
+Ask at intake (question 6). Four modes are supported via `piece.json` `"music"`:
+
+- **Procedural Score only (default, no `"music"`):** `src/score.js` composes both music (`to = 'm'`) and sound effects (`to = 's'`) on a 120 BPM grid.
+- **BGM + SFX (`"mode": "replace"`, default when `"file"` is set):** user's track (`pieces/<name>/audio/track.wav`, WAV/MP3/M4A) replaces `stem-music.wav`; `src/score.js` writes only sound effects (`to = 's'`).
+- **Both / Hybrid (`"mode": "hybrid"`):** user's track acts as the BGM bed (`stem-bgm.wav`) layered together with procedural scoring (`to = 'm'` → `stem-score.wav`) and SFX (`to = 's'` → `stem-sfx.wav`). Supports independent levels (`"gain"` default `-6` dB, `"scoreGain"` `0` dB, `"sfxGain"` `0` dB) and optional `"duck": true` (sidechain-ducks BGM under procedural score accents).
+- **No Music / SFX only (`"mode": "sfx-only"`):** omits BGM and procedural music; keeps only `stem-sfx.wav` (for minimal narrated explainers).
+
+Options on `piece.json` `"music"`:
+```json
+"music": {
+  "file": "audio/track.wav",
+  "mode": "hybrid",
+  "start": 12.0,
+  "gain": -6,
+  "scoreGain": 0,
+  "sfxGain": 0,
+  "duck": true,
+  "fadeIn": 0.3,
+  "fade": 0.5,
+  "loop": true,
+  "silenceDip": -36
+}
+```
+1. **Track prep & looping:** `start` picks where in the track the piece begins; `"loop": true` loops shorter tracks to match `DURATION`; `fadeIn` / `fade` apply entry/exit fades; `"silenceDip": -36` (or `true`) smoothly dips the BGM during any `TIMELINE.acts` entry with `role: 'silence'` so story-arc silence checks pass.
+2. **Clock priority (dominant clock):**
+   - **Rhythmic BGM (no voice-over):** run `node tools/beats.mjs pieces/<name>/audio/track.wav pieces/<name> --start 12 --dur <piece length>` → `beats.json` (`BEATS`). The starter head reads `BPM` and `GRID0` from `BEATS`, and `onBeat(t)` snaps cuts, morphs, and procedural score cues (`E8`) to the track's grid. Pass `--bpm 128` if known; check `"other tempos"` otherwise. Put the turn on `BEATS.quiet` and payoff on `BEATS.loudest` / `BEATS.hits`.
+   - **Ambient BGM or Voice-over (`voice.json`):** skip `beats.mjs` (or ignore `onBeat` for scene timing); let the story or `VOICE` clock drive cuts and cue procedural scoring (`to = 'm'`/`'s'`) directly on story/word timestamps.
+3. **Browser preview vs export:** the browser preview (`index.html`) still plays only the code-synthesized score (no audio files in the HTML); `tools/export.mjs` joins the BGM stem, renders `stem-bgm.wav`, `stem-score.wav`, `stem-sfx.wav`, `stem-music.wav`, and normalises `renders/audio.wav` to −14 LUFS. `review.mjs` checks `TIMELINE.gridOffset` and verifies `SOUND` on the final score (`renders/audio-score.wav` when narrated).
 
 ## Assets: real screenshots and logos (optional)
 

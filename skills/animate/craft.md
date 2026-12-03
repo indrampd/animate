@@ -53,7 +53,8 @@ Each rule was learned the hard way on a real piece. Follow them unless the user 
 
 ## Sound
 - **With a voice-over, the voice is the clock and the payoff sits in a pause.** Each beat starts ~0.3s after a sentence ends; land the payoff hit (and the picture's return) in the silence *before* the line that names it — under speech the duck swallows it. Judge the arc on the score without the voice.
-- **With the user's track, the song is the arc.** Find its drop and its biggest hit in `beats.json` and put the turn and the payoff there; cut on its beats (`onBeat`), keep the score to sound effects.
+- **With the user's track (`replace` or `hybrid`):** when rhythmic, map it with `beats.json` so cuts and procedural cues follow its beats (`onBeat`); when ambient or voice-led, keep the story/voice clock. In `replace`, keep `score.js` to SFX (`to = 's'`); in `hybrid`, layer `score.js` motifs/risers (`to = 'm'`) over the BGM (use `duck: true` when busy, and `silenceDip: -36` if the BGM lacks a natural drop during a `silence` act).
+- **With `sfx-only`:** omit `to = 'm'` and set `"music": { "mode": "sfx-only" }` so voice-over and minimal SFX carry the piece cleanly.
 - **The score improves with the story** (thin early, fullest at the peak); motifs carry characters (the spark = a rising fifth).
 - **A loudness stage** (RMS-normalise to −17 dBFS, look-ahead limiter at −1 dBFS) is in `kit/score-tail.js`; stems share the mix gain so they sum back to it.
 - **Under that stage, balance by removing energy, not adding it** — every relative boost is partly undone.
