@@ -1,8 +1,9 @@
 # renders, intermediates, and user working directories
 pieces/
 references/
-**/frames/
+**/frames*/
 **/renders/
+**/review*/
 **/review/*-vs-ref.*
 node_modules/
 __pycache__/

@@ -94,12 +94,16 @@ const from = parseInt(opt('from', '0'), 10);
 const to = Math.min(parseInt(opt('to', String(meta.frames - 1)), 10), meta.frames - 1);
 console.log(`index.html: ${meta.width}x${meta.height}, ${meta.frames} frames @ ${meta.fps}fps (${(meta.frames / meta.fps).toFixed(4)}s)`);
 // another format than the main one: its own frames folder and renders/<name>-<w>x<h>.mp4
-const SUFFIX = FORMAT && FORMAT !== (PIECE_JSON.formats || [])[0] ? `-${meta.width}x${meta.height}` : '';   // the main format (piece.json "formats"[0]) keeps final.mp4
+const isMainFormat = !FORMAT || ((PIECE_JSON.formats || []).length
+  ? FORMAT === PIECE_JSON.formats[0]
+  : PIECE_JSON.format?.width === meta.width && PIECE_JSON.format?.height === meta.height);
+const SUFFIX = isMainFormat ? '' : `-${meta.width}x${meta.height}`;   // the main format keeps final.mp4
 const FR = SUFFIX ? FRAMES + SUFFIX : FRAMES;
 fs.mkdirSync(FR, { recursive: true });
 // a piece that got shorter leaves its old tail frames behind, and ffmpeg's image sequence would join them on: remove them
 for (const n of fs.readdirSync(FR)) { const m = /^f(\d+)\.png$/.exec(n); if (m && Number(m[1]) >= meta.frames) fs.unlinkSync(path.join(FR, n)); }
 if (BLUR > 1 && !(await first.evaluate(() => typeof STYLE === 'object' && STYLE.ones))) console.warn(`warning: --blur ${BLUR} does nothing for a style on 2s (STYLE.ones is false): every sub-frame is the same drawing`);
+if (BLUR > 1 && (meta.gpu || flag('gpu'))) console.warn(`warning: --blur ${BLUR} is skipped for WebGL canvases (no 2D getImageData access)`);
 
 if (!onlyAudio) {
   const pages = [first];
@@ -111,9 +115,10 @@ if (!onlyAudio) {
       const i = queue.shift();
       const b64 = await page.evaluate(([fi, n]) => {
         const cv = document.getElementById('c'), fps = window.TIMELINE.fps;
-        if (n <= 1) { window.renderFrame(fi / fps); return cv.toDataURL('image/png').split(',')[1]; }
+        const g = n > 1 ? cv.getContext('2d') : null;
+        if (!g) { window.renderFrame(fi / fps); return cv.toDataURL('image/png').split(',')[1]; }
         // motion blur: n sub-frames across half the frame interval (a 180-degree shutter), averaged
-        const g = cv.getContext('2d'), acc = new Float32Array(cv.width * cv.height * 4);
+        const acc = new Float32Array(cv.width * cv.height * 4);
         for (let j = 0; j < n; j++) { window.renderFrame((fi + (j / n) * 0.5) / fps, cv, true); const d = g.getImageData(0, 0, cv.width, cv.height).data; for (let k = 0; k < d.length; k++) acc[k] += d[k]; }
         const out = g.createImageData(cv.width, cv.height); for (let k = 0; k < acc.length; k++) out.data[k] = Math.round(acc[k] / n);
         g.putImageData(out, 0, 0); return cv.toDataURL('image/png').split(',')[1];
@@ -168,46 +173,52 @@ if (!flag('no-audio')) {
 }
 await browser.close();
 
+function burnCaptions(videoFile) {
+  if (!meta.narration || !meta.narration.length || flag('no-captions')) return;
+  const ts = (s) => { const ms = Math.round(s * 1000), h = Math.floor(ms / 3600000), m = Math.floor(ms / 60000) % 60, sec = Math.floor(ms / 1000) % 60; return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')},${String(ms % 1000).padStart(3, '0')}`; };
+  const srt = meta.narration.map((n, i) => `${i + 1}\n${ts(n.t0)} --> ${ts(n.t1)}\n${n.text}\n`).join('\n');
+  fs.writeFileSync(path.join(RENDERS, 'narration.srt'), srt);
+  const hasSubtitles = /\bsubtitles\b/.test(spawnSync('ffmpeg', ['-hide_banner', '-filters'], { encoding: 'utf8' }).stdout || '');
+  if (!hasSubtitles) { console.warn('warning: ffmpeg lacks the "subtitles" (libass) filter — wrote narration.srt, skipping caption burn-in'); return; }
+  // libass scales subtitle units to PlayResY=288, so margins/sizes are in 288ths of the frame height
+  const unit = meta.height / 288, vertical = meta.height > meta.width;
+  const marginV = Math.round((vertical ? 470 : 70) / unit), fontSize = Math.round((vertical ? 64 : 46) / unit);
+  const style = `Fontname=${process.platform === 'win32' ? 'Consolas' : process.platform === 'darwin' ? 'Menlo' : 'DejaVu Sans Mono'},Fontsize=${fontSize},PrimaryColour=&H00FFFFFF,BackColour=&H99000000,BorderStyle=3,Outline=6,Shadow=0,Alignment=2,MarginV=${marginV}`;
+  const capOut = `final-captions${SUFFIX}.mp4`;
+  const r2 = spawnSync('ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', '-i', path.basename(videoFile),
+    '-vf', `subtitles=narration.srt:force_style='${style}'`, '-c:v', 'libx264', '-preset', 'medium', '-crf', '20', '-pix_fmt', 'yuv420p', '-c:a', 'copy', capOut],
+  { cwd: RENDERS, stdio: 'inherit' });
+  if (r2.status !== 0) { console.error('caption burn failed'); process.exit(1); }
+  console.log('wrote', path.join(RENDERS, capOut), '(narration preview)');
+}
+
 const full = from === 0 && to === meta.frames - 1;
+const finalFile = path.join(RENDERS, opt('out', `final${SUFFIX}.mp4`));
 if (!flag('no-mux') && !onlyAudio && full) {
-  const out = path.join(RENDERS, opt('out', `final${SUFFIX}.mp4`));
   const args = ['-y', '-hide_banner', '-loglevel', 'error',
     '-framerate', String(meta.fps), '-i', path.join(FR, 'f%04d.png'),
     ...(fs.existsSync(wavPath) && !flag('no-audio') ? ['-i', wavPath, '-map', '0:v:0', '-map', '1:a:0', '-c:a', 'aac', '-b:a', '192k'] : ['-map', '0:v:0']),
     '-c:v', 'libx264', '-preset', 'slow', '-crf', '14', '-pix_fmt', 'yuv420p', '-r', String(meta.fps),
-    '-frames:v', String(meta.frames), '-movflags', '+faststart', out];
+    '-frames:v', String(meta.frames), '-movflags', '+faststart', finalFile];
   const r = spawnSync('ffmpeg', args, { stdio: 'inherit' });
   if (r.status !== 0) { console.error('ffmpeg failed'); process.exit(1); }
-  console.log('wrote', out);
-
-  if (meta.narration && meta.narration.length && !flag('no-captions')) {
-    const ts = (s) => { const ms = Math.round(s * 1000), h = Math.floor(ms / 3600000), m = Math.floor(ms / 60000) % 60, sec = Math.floor(ms / 1000) % 60; return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')},${String(ms % 1000).padStart(3, '0')}`; };
-    const srt = meta.narration.map((n, i) => `${i + 1}\n${ts(n.t0)} --> ${ts(n.t1)}\n${n.text}\n`).join('\n');
-    fs.writeFileSync(path.join(RENDERS, 'narration.srt'), srt);
-    // libass scales subtitle units to PlayResY=288, so margins/sizes are in 288ths of the frame height
-    const unit = meta.height / 288, vertical = meta.height > meta.width;
-    const marginV = Math.round((vertical ? 470 : 70) / unit), fontSize = Math.round((vertical ? 64 : 46) / unit);
-    const style = `Fontname=${process.platform === 'win32' ? 'Consolas' : process.platform === 'darwin' ? 'Menlo' : 'DejaVu Sans Mono'},Fontsize=${fontSize},PrimaryColour=&H00FFFFFF,BackColour=&H99000000,BorderStyle=3,Outline=6,Shadow=0,Alignment=2,MarginV=${marginV}`;
-    const r2 = spawnSync('ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', '-i', 'final.mp4',
-      '-vf', `subtitles=narration.srt:force_style='${style}'`, '-c:v', 'libx264', '-preset', 'medium', '-crf', '20', '-pix_fmt', 'yuv420p', '-c:a', 'copy', 'final-captions.mp4'],
-    { cwd: RENDERS, stdio: 'inherit' });
-    if (r2.status !== 0) { console.error('caption burn failed'); process.exit(1); }
-    console.log('wrote', path.join(RENDERS, 'final-captions.mp4'), '(narration preview)');
-  }
+  console.log('wrote', finalFile);
+  burnCaptions(finalFile);
 }
 // --only-audio: swap the new score into the existing master without re-rendering frames
-if (onlyAudio && !flag('no-mux') && fs.existsSync(path.join(RENDERS, `final${SUFFIX}.mp4`))) {
-  const tmp = path.join(RENDERS, 'final-remux.mp4');
-  const r = spawnSync('ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', '-i', path.join(RENDERS, `final${SUFFIX}.mp4`), '-i', wavPath,
+if (onlyAudio && !flag('no-mux') && fs.existsSync(finalFile)) {
+  const tmp = path.join(RENDERS, `final-remux${SUFFIX}.mp4`);
+  const r = spawnSync('ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', '-i', finalFile, '-i', wavPath,
     '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-shortest', '-movflags', '+faststart', tmp], { stdio: 'inherit' });
   if (r.status !== 0) { console.error('remux failed'); process.exit(1); }
-  fs.renameSync(tmp, path.join(RENDERS, `final${SUFFIX}.mp4`));
-  console.log('remuxed the new audio into', path.join(RENDERS, `final${SUFFIX}.mp4`));
+  fs.renameSync(tmp, finalFile);
+  console.log('remuxed the new audio into', finalFile);
+  burnCaptions(finalFile);
 }
 // --share: a smaller encode for sending to a phone (CRF 24)
-if (flag('share') && fs.existsSync(path.join(RENDERS, `final${SUFFIX}.mp4`))) {
+if (flag('share') && fs.existsSync(finalFile)) {
   const out = path.join(RENDERS, `share${SUFFIX}.mp4`);
-  const r = spawnSync('ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', '-i', path.join(RENDERS, `final${SUFFIX}.mp4`), '-c:v', 'libx264', '-crf', '24', '-preset', 'slow',
+  const r = spawnSync('ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', '-i', finalFile, '-c:v', 'libx264', '-crf', '24', '-preset', 'slow',
     '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', out], { stdio: 'inherit' });
   if (r.status !== 0) { console.error('share encode failed'); process.exit(1); }
   console.log('wrote', out);

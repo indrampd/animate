@@ -123,8 +123,10 @@ function inkCard(str, x, y, size, o = {}) {
   handText(str, -w / 2 + size * 0.45, size * 0.36, size, o.color ?? C.ink, { key: 'cardt' + str, frac: o.frac });
   ctx.restore();
 }
-const inkTag = (str) => { const f = () => inkCard(str, 70 + (handW(str, 80) + 72) / 2, 330, 80, { rot: -0.04, s: popS(E0 + 0.2) }); if (DEFER) DEFER.push(f); else f(); };
-const inkCaption = (str) => { const f = () => inkCard(str, CX, 1440, 50, { rot: 0.012, frac: ev(E0 + 0.45, 0.6) }); if (DEFER) DEFER.push(f); else f(); };
+const inkSafeTop = () => (typeof SAFE !== 'undefined' ? SAFE.top : 240);
+const inkSafeBot = () => (typeof SAFE !== 'undefined' ? SAFE.bottom : 420);
+const inkTag = (str) => { const f = () => inkCard(str, 70 + (handW(str, 80) + 72) / 2, inkSafeTop() + 90, 80, { rot: -0.04, s: popS(E0 + 0.2) }); if (DEFER) DEFER.push(f); else f(); };
+const inkCaption = (str) => { const f = () => inkCard(str, CX, H - inkSafeBot() - 60, 50, { rot: 0.012, frac: ev(E0 + 0.45, 0.6) }); if (DEFER) DEFER.push(f); else f(); };
 
 // =====================================================================
 //  STYLE — the renderer's hooks (see styles/cut-paper/kit.js for the contract)

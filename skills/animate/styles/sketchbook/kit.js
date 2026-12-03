@@ -165,14 +165,22 @@ function handLetter(str, x, y, size, o = {}) {
   if (shown <= 0) return [x0, x0 + wTot];
   ctx.save(); ctx.font = font; ctx.fillStyle = col; ctx.strokeStyle = col; ctx.lineWidth = stroke; ctx.lineJoin = 'round'; ctx.textBaseline = 'alphabetic';
   ctx.translate(x, y); ctx.rotate(rot); ctx.translate(-x, -y);
-  for (let i = 0; i < n && i < shown; i++) {
-    if (str[i] === ' ') continue;
-    const k = clamp(shown - i), R = RNG('hl', key, i, B);
-    const jx = R.n(1.2) * jit, jy = R.n(1.4) * jit, jr = R.n(0.025) * jit, gx = x0 + xs[i], gw = xs[i + 1] - xs[i];
-    ctx.save(); ctx.globalAlpha = a * (0.25 + 0.75 * k);
-    ctx.translate(gx + gw / 2 + jx, y + jy + (1 - k) * size * 0.12); ctx.rotate(jr); ctx.scale(0.8 + 0.2 * k, 0.8 + 0.2 * k);
-    ctx.fillText(str[i], -gw / 2, 0); if (stroke > 0) ctx.strokeText(str[i], -gw / 2, 0); ctx.restore();
+  const tc = typeof window !== 'undefined' && window.__TEXTCHECK__, vis = str.slice(0, Math.ceil(shown));
+  if (tc && vis.trim() && a > 0.05 && ctx.canvas.width === W && ctx.canvas.height === H) {
+    const tf = ctx.getTransform(), vw = xs[Math.min(n, Math.ceil(shown))], asc = size * 0.8, desc = size * 0.25;
+    tc.push(vis, [[x0, y - asc], [x0 + vw, y - asc], [x0 + vw, y + desc], [x0, y + desc]].map(([px, py]) => [tf.a * px + tf.c * py + tf.e, tf.b * px + tf.d * py + tf.f]));
   }
+  if (tc) tc.depth++;
+  try {
+    for (let i = 0; i < n && i < shown; i++) {
+      if (str[i] === ' ') continue;
+      const k = clamp(shown - i), R = RNG('hl', key, i, B);
+      const jx = R.n(1.2) * jit, jy = R.n(1.4) * jit, jr = R.n(0.025) * jit, gx = x0 + xs[i], gw = xs[i + 1] - xs[i];
+      ctx.save(); ctx.globalAlpha = a * (0.25 + 0.75 * k);
+      ctx.translate(gx + gw / 2 + jx, y + jy + (1 - k) * size * 0.12); ctx.rotate(jr); ctx.scale(0.8 + 0.2 * k, 0.8 + 0.2 * k);
+      ctx.fillText(str[i], -gw / 2, 0); if (stroke > 0) ctx.strokeText(str[i], -gw / 2, 0); ctx.restore();
+    }
+  } finally { if (tc) tc.depth--; }
   ctx.restore();
   return [x0, x0 + wTot];
 }
@@ -404,14 +412,16 @@ function doodleHero(x, y, r, o = {}) {
 //  pageCaption(lines, hi, o)    1–2 hand-lettered lines centred on CX, written on letter by letter;
 //                               hi = [[lineIndex, 'word'], ...] gets a highlighter swipe once the line is down
 // ---------------------------------------------------------------------
+const skSafeTop = () => (typeof SAFE !== 'undefined' ? SAFE.top : 240);
+const skSafeBot = () => (typeof SAFE !== 'undefined' ? SAFE.bottom : 420);
 function pageTagDraw(str) {
-  const size = 70, w = letterW(str, size, 'marker'), x = 84, y = 340;
+  const size = 70, w = letterW(str, size, 'marker'), x = 84, y = skSafeTop() + 100;
   tapeStrip(x + w / 2, y - size * 0.3, w + 70, -0.03, 'tagtape' + str, size * 1.15);
   const [x0, x1] = handLetter(str, x, y, size, { face: 'marker', align: 'left', reveal: ev(E0 + 0.1, 0.3), key: 'tag' + str, jit: 0.7 });
   underline(x0, x1, y + 20, { col: SK.red, w: 5, key: 'tagu' + str, part: ev(E0 + 0.4, 0.2) });
 }
 function pageCaptionDraw(lines, hi = [], o = {}) {
-  const size = o.size ?? 80, y0 = o.y ?? 1330, lh = size * 1.12, t0 = E0 + (o.at ?? 0.35);
+  const size = o.size ?? 80, y0 = o.y ?? (H - skSafeBot() - 170), lh = size * 1.12, t0 = E0 + (o.at ?? 0.35);
   lines.forEach((line, li) => {
     const y = y0 + li * lh, font = skFont(size, 'hand'), xs = glyphX(line, font), x0 = CX - xs[xs.length - 1] / 2;
     for (const [hl, word] of hi) if (hl === li) { const k = line.indexOf(word); if (k >= 0) highlight(x0 + xs[k], x0 + xs[k + word.length], y - size * 0.28, size * 0.55, ev(t0 + 0.5 + li * 0.25, 0.25), { key: 'caph' + li + line }); }

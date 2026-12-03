@@ -122,6 +122,7 @@ function resample(P, closed, step) {
 }
 function pathLen(P) { let L = 0; for (let i = 1; i < P.length; i++) L += dist(P[i - 1], P[i]); return L; }
 function subPath(P, frac) {
+  if (!P || !P.length) return [];
   let want = pathLen(P) * clamp(frac);
   const out = [P[0]];
   for (let i = 1; i < P.length; i++) {
@@ -408,12 +409,20 @@ function monoText(str, x, y, size, color, o = {}) {
   ctx.save();
   ctx.font = `${o.weight ?? 700} ${size}px ${MONO}`; ctx.fillStyle = color; ctx.textBaseline = 'alphabetic';
   const cw = ctx.measureText('M').width, R = RNG('txt', o.key ?? str, B), jit = o.jit ?? 0.9;
-  const n = Math.min(o.count ?? str.length, str.length);
+  const n = Math.min(o.count ?? str.length, str.length), vis = str.slice(0, n);
   ctx.globalAlpha = o.al ?? 1;
-  for (let i = 0; i < n; i++) {
-    const ch = str[i]; if (ch === ' ') continue;
-    ctx.save(); ctx.translate(x + i * cw + R.n(jit), y + R.n(jit)); ctx.rotate(R.n(0.045)); ctx.fillText(ch, 0, 0); ctx.restore();
+  const tc = typeof window !== 'undefined' && window.__TEXTCHECK__;
+  if (tc && vis.trim() && ctx.canvas.width === W && ctx.canvas.height === H && ctx.globalAlpha > 0.05) {
+    const tf = ctx.getTransform(), w = Math.max(cw, n * cw), asc = size * 0.8, desc = size * 0.25;
+    tc.push(vis, [[x, y - asc], [x + w, y - asc], [x + w, y + desc], [x, y + desc]].map(([px, py]) => [tf.a * px + tf.c * py + tf.e, tf.b * px + tf.d * py + tf.f]));
   }
+  if (tc) tc.depth++;
+  try {
+    for (let i = 0; i < n; i++) {
+      const ch = str[i]; if (ch === ' ') continue;
+      ctx.save(); ctx.translate(x + i * cw + R.n(jit), y + R.n(jit)); ctx.rotate(R.n(0.045)); ctx.fillText(ch, 0, 0); ctx.restore();
+    }
+  } finally { if (tc) tc.depth--; }
   ctx.restore();
   return cw;
 }

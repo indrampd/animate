@@ -9,8 +9,10 @@ import numpy as np
 
 S = 270
 def frames(v):
-    raw = subprocess.run(['ffmpeg', '-v', 'error', '-i', v, '-vf', f'scale={S}:{S}:flags=area,format=gray', '-f', 'rawvideo', '-'], capture_output=True).stdout
-    return np.frombuffer(raw, np.uint8).reshape(-1, S, S).astype(np.int16)
+    r = subprocess.run(['ffmpeg', '-v', 'error', '-i', v, '-vf', f'scale={S}:{S}:flags=area,format=gray', '-f', 'rawvideo', '-'], capture_output=True)
+    if r.returncode != 0 or not r.stdout:
+        raise RuntimeError(f'ffmpeg failed decoding video "{v}": {r.stderr.decode(errors="replace").strip()}')
+    return np.frombuffer(r.stdout, np.uint8).reshape(-1, S, S).astype(np.int16)
 def audio(v, sr=16000):
     raw = subprocess.run(['ffmpeg', '-v', 'error', '-i', v, '-ac', '1', '-ar', str(sr), '-f', 's16le', '-'], capture_output=True).stdout
     return np.frombuffer(raw, np.int16).astype(np.float32) / 32768, sr
@@ -63,7 +65,10 @@ def measure(v, fps=24):
         if w1 <= w0: print(f'{s:4d}  {c:4d}  {d[f0:f1].mean():6.1f}  {held:5.0f}  (no audio)'); continue
         print(f'{s:4d}  {c:4d}  {d[f0:f1].mean():6.1f}  {held:5.0f}  {np.median(db[w0:w1]):7.1f}  {np.percentile(db[w0:w1], 90):6.1f}  {onset[w0:w1].sum():6d}  {cen:8.0f}')
     secs = min(secs, nw // 10)
-    print(f'loudest 100ms: {db.max():.1f} dB at {db.argmax() / 10:.1f}s; quietest second (median): {min(np.median(db[s * 10:(s + 1) * 10]) for s in range(secs - 1)):.1f} dB')
+    if secs > 1:
+        print(f'loudest 100ms: {db.max():.1f} dB at {db.argmax() / 10:.1f}s; quietest second (median): {min(np.median(db[s * 10:(s + 1) * 10]) for s in range(secs - 1)):.1f} dB')
+    elif nw > 0:
+        print(f'loudest 100ms: {db.max():.1f} dB at {db.argmax() / 10:.1f}s')
 
 if __name__ == '__main__':
     args = sys.argv[1:]

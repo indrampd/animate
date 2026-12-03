@@ -269,17 +269,19 @@ function isoCaptionNow(str, y, o = {}) {
   ctx.restore();
   return w;
 }
+const isoSafeTop = () => (typeof SAFE !== 'undefined' ? SAFE.top : 240);
+const isoSafeBot = () => (typeof SAFE !== 'undefined' ? SAFE.bottom : 420);
 function isoTagNow(num, label) {
-  const a = clamp(spring(TT, E0 + 0.15, { k: 140, damp: 0.85 }));
+  const a = clamp(spring(TT, E0 + 0.15, { k: 140, damp: 0.85 })), ty = isoSafeTop() + 78;
   if (a <= 0.001) return;
   ctx.save(); ctx.globalAlpha = a;
   ctx.font = `400 30px ${ISOMONO}`; ctx.fillStyle = PAL.textD; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
-  ctx.fillText(num, 70, 318); const w = ctx.measureText(num).width;
-  polyPath([[70 + w + 16, 308], [70 + w + 16 + 60 * a, 308]], false); hair(PAL.edge); ctx.stroke();
-  ctx.fillStyle = PAL.text; ctx.fillText(label, 70 + w + 92, 318);
+  ctx.fillText(num, 70, ty); const w = ctx.measureText(num).width;
+  polyPath([[70 + w + 16, ty - 10], [70 + w + 16 + 60 * a, ty - 10]], false); hair(PAL.edge); ctx.stroke();
+  ctx.fillStyle = PAL.text; ctx.fillText(label, 70 + w + 92, ty);
   ctx.restore();
 }
-const isoCaption = (str, o = {}) => { const f = () => isoCaptionNow(str, o.y ?? 1460, o); if (DEFER) DEFER.push(f); else f(); };
+const isoCaption = (str, o = {}) => { const f = () => isoCaptionNow(str, o.y ?? (H - isoSafeBot() - 40), o); if (DEFER) DEFER.push(f); else f(); };
 const isoTag = (num, label) => { const f = () => isoTagNow(num, label); if (DEFER) DEFER.push(f); else f(); };
 
 // =====================================================================

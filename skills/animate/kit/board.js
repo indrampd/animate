@@ -10,9 +10,9 @@ function renderBoard() {
   const BD = TIMELINE.board || [], COLS = 5, PW = 360, PH = Math.round(PW * H / W), GAP = 30, NOTE = 130, HEAD = 150;
   const rows = Math.ceil(BD.length / COLS), bc = document.createElement('canvas');
   bc.width = GAP + COLS * (PW + GAP); bc.height = HEAD + rows * (PH + NOTE + GAP);
-  const g = bc.getContext('2d'), SANS = '"Segoe UI", Arial, sans-serif';
+  const g = bc.getContext('2d'), SANS = '"Segoe UI", Arial, sans-serif', TITLE_FONT = typeof HAND !== 'undefined' ? HAND : SANS;
   g.fillStyle = '#2a211b'; g.fillRect(0, 0, bc.width, bc.height);
-  g.fillStyle = '#efe5cf'; g.font = `400 60px ${HAND}`; g.fillText(`${document.title}: storyboard`, GAP, 80);
+  g.fillStyle = '#efe5cf'; g.font = `400 60px ${TITLE_FONT}`; g.fillText(`${document.title}: storyboard`, GAP, 80);
   g.font = `600 22px ${SANS}`; g.fillStyle = '#d9c9a8';
   g.fillText(`${TIMELINE.duration}s · ${W}×${H} · ${TIMELINE.bpm} BPM · ${BD.length} beats. Thumbs up or down by panel number.`, GAP, 122);
   const wrap = (str, x, y, maxW, lh) => { let line = ''; for (const w of str.split(' ')) { const t = line ? line + ' ' + w : w; if (g.measureText(t).width > maxW && line) { g.fillText(line, x, y); y += lh; line = w; } else line = t; } if (line) g.fillText(line, x, y); return y + lh; };

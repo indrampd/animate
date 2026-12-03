@@ -20,7 +20,7 @@ const crop = opt('--crop'), cropOurs = opt('--crop-ours'), autoTrim = flag('--au
 const [ref, src, sec, out] = args;
 if (!ref || !src || sec == null || !out) { console.error('usage: node tools/compare.mjs <reference image> <piece dir | index.html> <seconds> <out.png> [--crop x,y,w,h] [--no-grid]'); process.exit(2); }
 const file = src.endsWith('.html') ? src : path.join(src, 'index.html');
-const mime = /\.jpe?g$/i.test(ref) ? 'image/jpeg' : 'image/png';
+const mime = /\.jpe?g$/i.test(ref) ? 'image/jpeg' : /\.webp$/i.test(ref) ? 'image/webp' : 'image/png';
 const refURL = `data:${mime};base64,` + fs.readFileSync(ref).toString('base64');   // tool-side only; never in a piece
 const browser = await chromium.launch(), page = await browser.newPage();
 page.on('pageerror', (e) => { console.error('PAGE ERROR:', e.message); process.exitCode = 1; });
@@ -69,6 +69,7 @@ const res = await page.evaluate(async ([refURL, t, crop, grid, trim, cropOurs]) 
   const rc = document.createElement('canvas'); rc.width = cw; rc.height = ch; rc.getContext('2d').drawImage(img, cx, cy, cw, ch, 0, 0, cw, ch);
   return { png: c.toDataURL('image/png').split(',')[1], ref: pal(rc, 0, 0, cw, ch), ours: pal(fr, ox, oy, ow, oh) };
 }, [refURL, Number(sec), crop, !noGrid, autoTrim, cropOurs]);
+fs.mkdirSync(path.dirname(path.resolve(out)), { recursive: true });
 fs.writeFileSync(out, Buffer.from(res.png, 'base64'));
 console.log('compare', out);
 console.log('palette ref :', res.ref.join(' · '));

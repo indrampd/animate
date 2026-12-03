@@ -23,7 +23,8 @@
 //  so one piece re-lays itself out for each format instead of being cropped.
 // =====================================================================
 const FORMATS = { '9:16': [1080, 1920], '4:5': [1080, 1350], '1:1': [1080, 1080], '16:9': [1920, 1080] };
-const FORMAT = new URLSearchParams(location.search).get('format') || '9:16';   // the piece's main format first
+const _reqFmt = new URLSearchParams(location.search).get('format');
+const FORMAT = FORMATS[_reqFmt] ? _reqFmt : '9:16';   // the piece's main format first
 const FPS = 24, [W, H] = FORMATS[FORMAT];
 { const cv = document.getElementById('c'); cv.width = W; cv.height = H; }
 // a supplied music track: tools/beats.mjs writes beats.json and build.mjs injects it as BEATS (see SKILL.md -> Music)

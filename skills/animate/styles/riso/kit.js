@@ -136,8 +136,9 @@ function endSheet() {
 // o.shapes = every fill and line also adds itself to the mask (props, tags, a hero printed over anything); T.rot rotates
 function beginLayer(pitch = PITCH.world, o = {}) {
   const P = plates(), J = RNG('reg', B % 3), m = ctx.getTransform(), T0 = o.T || { s: 1, x: 0, y: 0 };
-  const T = { s: m.a * T0.s, x: m.e + m.a * T0.x, y: m.f + m.a * T0.y };
-  const cr = Math.cos(T0.rot || 0), sr = Math.sin(T0.rot || 0), dv = (x, y) => [T.x + T.s * (x * cr - y * sr), T.y + T.s * (x * sr + y * cr)];
+  const camZ = Math.hypot(m.a, m.b) || 1, camRot = Math.atan2(m.b, m.a);
+  const T = { s: camZ * T0.s, x: m.e + m.a * T0.x + m.c * T0.y, y: m.f + m.b * T0.x + m.d * T0.y };
+  const totRot = camRot + (T0.rot || 0), cr = Math.cos(totRot), sr = Math.sin(totRot), dv = (x, y) => [T.x + T.s * (x * cr - y * sr), T.y + T.s * (x * sr + y * cr)];
   let b = [0, 0, W, H];
   if (o.box) { const bb = bbox([dv(o.box[0], o.box[1]), dv(o.box[2], o.box[1]), dv(o.box[2], o.box[3]), dv(o.box[0], o.box[3])], 8); b = [bb.x0, bb.y0, bb.x1, bb.y1]; }
   b = clipBox(b);
@@ -146,7 +147,7 @@ function beginLayer(pitch = PITCH.world, o = {}) {
     const g = P[n].g; g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1;
     g.fillStyle = '#000'; g.fillRect(b[0], b[1], Math.max(0, b[2] - b[0]), Math.max(0, b[3] - b[1]));
     const off = n === 'mask' ? [0, 0] : [REG[n][0] + J.n(0.3), REG[n][1] + J.n(0.3)];
-    const ca = Math.cos(T0.rot || 0) * T.s, sa = Math.sin(T0.rot || 0) * T.s;
+    const ca = cr * T.s, sa = sr * T.s;
     g.setTransform(ca, sa, -sa, ca, T.x + off[0], T.y + off[1]);
   }
   RL = { T, pitch, box: b, auto: !!o.auto, shapes: !!o.shapes, clips: 0 };
@@ -392,8 +393,10 @@ function printCard(str, x, y, size, o = {}) {
   endSheet();
 }
 const defer = (f) => { if (DEFER) DEFER.push(f); else f(); };
-const risoTag = (str) => defer(() => printTag(str, 70 + (typeW(str, 72) + 65) / 2, 330, 72, { s: popS(E0 + 0.2) }));
-const risoCaption = (str) => defer(() => printCard(str, CX, 1440, 50, { s: popS(E0 + 0.3), frac: ev(E0 + 0.45, 0.6) }));
+const risoSafeTop = () => (typeof SAFE !== 'undefined' ? SAFE.top : 240);
+const risoSafeBot = () => (typeof SAFE !== 'undefined' ? SAFE.bottom : 420);
+const risoTag = (str) => defer(() => printTag(str, 70 + (typeW(str, 72) + 65) / 2, risoSafeTop() + 90, 72, { s: popS(E0 + 0.2) }));
+const risoCaption = (str) => defer(() => printCard(str, CX, H - risoSafeBot() - 60, 50, { s: popS(E0 + 0.3), frac: ev(E0 + 0.45, 0.6) }));
 
 // =====================================================================
 //  STYLE — the renderer's hooks (kit/morph.js). Each one prints a small sheet over what ctx shows.

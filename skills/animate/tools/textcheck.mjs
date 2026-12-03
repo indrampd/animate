@@ -16,11 +16,19 @@ export async function textCheck(page, o = {}) {
   return page.evaluate(async ({ every, safe }) => {
     const T = window.TIMELINE, W = T.width, H = T.height, P = CanvasRenderingContext2D.prototype;
     const rec = [];
+    window.__TEXTCHECK__ = {
+      depth: 0,
+      push(s, pts) {
+        if (!s || !String(s).trim()) return;
+        const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+        rec.push({ s: String(s), q: pts, x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) });
+      },
+    };
     const wrap = (name) => {
       const orig = P[name];
       P[name] = function (str, x, y, maxW) {
         const s = String(str);
-        if (s.trim() && this.canvas.width === W && this.canvas.height === H && this.globalAlpha > 0.05) {
+        if (!window.__TEXTCHECK__.depth && s.trim() && this.canvas.width === W && this.canvas.height === H && this.globalAlpha > 0.05) {
           const m = this.measureText(s), w = maxW != null ? Math.min(m.width, maxW) : m.width;
           const al = this.textAlign, x0 = al === 'center' ? x - w / 2 : al === 'right' || al === 'end' ? x - w : x;
           const asc = m.actualBoundingBoxAscent || 0, desc = m.actualBoundingBoxDescent || 0;
@@ -79,6 +87,7 @@ export async function textCheck(page, o = {}) {
       }
     }
     undo.forEach((u) => u());
+    delete window.__TEXTCHECK__;
     return { frames, issues: [...issues.values()] };
   }, { every: o.every || 6, safe: o.safe ?? null });
 }

@@ -9,12 +9,14 @@ subagent: true
 model: inherit
 commandExecutionPolicy: sandbox
 skills:
+  - skills/animate
   - skills/animate-new-style
 tools:
   - read_file
   - edit_file
   - write_file
   - run_command
+  - invoke_subagent
   - manage_task
   - search_web
   - send_message

@@ -60,8 +60,16 @@ function writeText(segs, x, y, size, p, o = {}) {
   // kerning-free per-glyph advance keeps Write's per-glyph timing simple; fine at display sizes
   const x0 = o.align === 'left' ? x : o.align === 'right' ? x - tw : x - tw / 2, alpha = o.alpha ?? 1, L = o.lag ?? 1.4;
   if (p > 0 && alpha > 0) {
-    const vis = chars.filter((c) => c.ch !== ' '), n = vis.length;
-    vis.forEach((c, i) => { ctx.font = c.f; writeGlyph(c.ch, x0 + c.x, y, size, c.c, clamp(p * (1 + L) - (L * i) / Math.max(1, n - 1)), alpha); });
+    const str = segs.map((sg) => sg.s).join(''), tc = typeof window !== 'undefined' && window.__TEXTCHECK__;
+    if (tc && str.trim() && alpha > 0.05 && ctx.canvas.width === W && ctx.canvas.height === H) {
+      const tf = ctx.getTransform(), asc = size * 0.8, desc = size * 0.25;
+      tc.push(str, [[x0, y - asc], [x0 + tw, y - asc], [x0 + tw, y + desc], [x0, y + desc]].map(([px, py]) => [tf.a * px + tf.c * py + tf.e, tf.b * px + tf.d * py + tf.f]));
+    }
+    if (tc) tc.depth++;
+    try {
+      const vis = chars.filter((c) => c.ch !== ' '), n = vis.length;
+      vis.forEach((c, i) => { ctx.font = c.f; writeGlyph(c.ch, x0 + c.x, y, size, c.c, clamp(p * (1 + L) - (L * i) / Math.max(1, n - 1)), alpha); });
+    } finally { if (tc) tc.depth--; }
   }
   ctx.restore();
   return tw;
@@ -112,11 +120,19 @@ function writeTex(toks, x, y, size, p, o = {}) {
   const L = texLayout(toks, size), x0 = o.align === 'left' ? x : o.align === 'right' ? x - L.w : x - L.w / 2;
   const alpha = o.alpha ?? 1, lag = o.lag ?? 1.2, n = L.items.length;
   ctx.save(); ctx.textBaseline = 'alphabetic'; ctx.textAlign = 'left'; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
-  L.items.forEach((g, i) => {
-    const pi = clamp(p * (1 + lag) - (lag * i) / Math.max(1, n - 1));
-    if (g.bar) { const u = smoothM(pi * 1.6); if (u > 0 && alpha > 0) { ctx.globalAlpha = alpha; ctx.strokeStyle = g.c; ctx.lineWidth = Math.max(2, g.size * 0.045); ctx.beginPath(); ctx.moveTo(x0 + g.x, y + g.y); ctx.lineTo(x0 + lerp(g.x, g.x1, u), y + g.y); ctx.stroke(); } }
-    else { ctx.font = fontM(g.size, { it: g.it }); writeGlyph(g.ch, x0 + g.x, y + g.y, g.size, g.c, pi, alpha * (o.dim?.[g.id] ?? 1)); }
-  });
+  const tc = typeof window !== 'undefined' && window.__TEXTCHECK__;
+  if (tc && p > 0 && alpha > 0.05 && L.w > 0 && ctx.canvas.width === W && ctx.canvas.height === H) {
+    const tf = ctx.getTransform(), label = L.items.map((g) => (g.bar ? '/' : g.ch)).join('');
+    if (label.trim()) tc.push(label, [[x0, y + L.top], [x0 + L.w, y + L.top], [x0 + L.w, y + L.bot], [x0, y + L.bot]].map(([px, py]) => [tf.a * px + tf.c * py + tf.e, tf.b * px + tf.d * py + tf.f]));
+  }
+  if (tc) tc.depth++;
+  try {
+    L.items.forEach((g, i) => {
+      const pi = clamp(p * (1 + lag) - (lag * i) / Math.max(1, n - 1));
+      if (g.bar) { const u = smoothM(pi * 1.6); if (u > 0 && alpha > 0) { ctx.globalAlpha = alpha; ctx.strokeStyle = g.c; ctx.lineWidth = Math.max(2, g.size * 0.045); ctx.beginPath(); ctx.moveTo(x0 + g.x, y + g.y); ctx.lineTo(x0 + lerp(g.x, g.x1, u), y + g.y); ctx.stroke(); } }
+      else { ctx.font = fontM(g.size, { it: g.it }); writeGlyph(g.ch, x0 + g.x, y + g.y, g.size, g.c, pi, alpha * (o.dim?.[g.id] ?? 1)); }
+    });
+  } finally { if (tc) tc.depth--; }
   ctx.restore();
   return { ...L, x0, y, items: L.items.map((g) => ({ ...g, x: x0 + g.x, y: y + g.y })) };
 }
@@ -137,24 +153,35 @@ function transformTex(A, B, x, y, size, u, o = {}) {
   const ctr = (gs, x0) => { const b = bbox(gs.map((g) => [x0 + g.x + (g.w || 0) / 2, y + g.y])); return [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2]; };
   const text = (gs) => gs.map((g) => (g.bar ? '/' : g.ch)).join('');
   ctx.save(); ctx.textBaseline = 'alphabetic'; ctx.textAlign = 'left'; ctx.lineCap = 'round';
-  const draw = (g, dx, dy, c, a) => {
-    if (a <= 0.003) return;
-    ctx.globalAlpha = a * alpha;
-    if (g.bar) { ctx.strokeStyle = c; ctx.lineWidth = Math.max(2, g.size * 0.045); ctx.beginPath(); ctx.moveTo(g.x + dx, g.y + dy); ctx.lineTo(g.x1 + dx, g.y + dy); ctx.stroke(); }
-    else { ctx.font = fontM(g.size, { it: g.it }); ctx.fillStyle = c; ctx.fillText(g.ch, g.x + dx, g.y + dy); }
-  };
-  for (const id of new Set([...Object.keys(GA), ...Object.keys(GB)])) {
-    const a = GA[id], b = GB[id];
-    if (a && b) {
-      const ca = ctr(a, xa), cb = ctr(b, xb);
-      if (text(a) === text(b)) a.forEach((g, i) => draw(g, lerp(xa, xb + b[i].x - g.x, s), y + lerp(0, b[i].y - g.y, s), mixHex(g.c, b[i].c, s), 1));
-      else {
-        a.forEach((g) => draw(g, xa + (cb[0] - ca[0]) * s, y + (cb[1] - ca[1]) * s, g.c, 1 - clamp(s * 1.6)));
-        b.forEach((g) => draw(g, xb + (ca[0] - cb[0]) * (1 - s), y + (ca[1] - cb[1]) * (1 - s), g.c, clamp(s * 1.6 - 0.6)));
-      }
-    } else if (a) a.forEach((g) => draw(g, xa, y, g.c, 1 - clamp(s * 2)));
-    else b.forEach((g) => draw(g, xb, y, g.c, clamp(s * 2 - 1)));
+  const tc = typeof window !== 'undefined' && window.__TEXTCHECK__;
+  if (tc && alpha > 0.05 && ctx.canvas.width === W && ctx.canvas.height === H) {
+    const curL = s < 0.5 ? LA : LB, cx0 = s < 0.5 ? xa : xb, label = curL.items.map((g) => (g.bar ? '/' : g.ch)).join('');
+    if (label.trim() && curL.w > 0) {
+      const tf = ctx.getTransform();
+      tc.push(label, [[cx0, y + curL.top], [cx0 + curL.w, y + curL.top], [cx0 + curL.w, y + curL.bot], [cx0, y + curL.bot]].map(([px, py]) => [tf.a * px + tf.c * py + tf.e, tf.b * px + tf.d * py + tf.f]));
+    }
   }
+  if (tc) tc.depth++;
+  try {
+    const draw = (g, dx, dy, c, a) => {
+      if (a <= 0.003) return;
+      ctx.globalAlpha = a * alpha;
+      if (g.bar) { ctx.strokeStyle = c; ctx.lineWidth = Math.max(2, g.size * 0.045); ctx.beginPath(); ctx.moveTo(g.x + dx, g.y + dy); ctx.lineTo(g.x1 + dx, g.y + dy); ctx.stroke(); }
+      else { ctx.font = fontM(g.size, { it: g.it }); ctx.fillStyle = c; ctx.fillText(g.ch, g.x + dx, g.y + dy); }
+    };
+    for (const id of new Set([...Object.keys(GA), ...Object.keys(GB)])) {
+      const a = GA[id], b = GB[id];
+      if (a && b) {
+        const ca = ctr(a, xa), cb = ctr(b, xb);
+        if (text(a) === text(b)) a.forEach((g, i) => draw(g, lerp(xa, xb + b[i].x - g.x, s), y + lerp(0, b[i].y - g.y, s), mixHex(g.c, b[i].c, s), 1));
+        else {
+          a.forEach((g) => draw(g, xa + (cb[0] - ca[0]) * s, y + (cb[1] - ca[1]) * s, g.c, 1 - clamp(s * 1.6)));
+          b.forEach((g) => draw(g, xb + (ca[0] - cb[0]) * (1 - s), y + (ca[1] - cb[1]) * (1 - s), g.c, clamp(s * 1.6 - 0.6)));
+        }
+      } else if (a) a.forEach((g) => draw(g, xa, y, g.c, 1 - clamp(s * 2)));
+      else b.forEach((g) => draw(g, xb, y, g.c, clamp(s * 2 - 1)));
+    }
+  } finally { if (tc) tc.depth--; }
   ctx.restore();
 }
 
@@ -346,10 +373,12 @@ function mathCard(segs, x, y, size, p, o = {}) {
   ctx.save(); ctx.globalAlpha = 0.75 * smoothM(p * 3); ctx.fillStyle = '#000'; ctx.fillRect(x - w / 2, y - h * 0.62, w, h); ctx.restore();
   writeText(segs, x, y + size * 0.05, size, p, { color: o.color || MC.white, lag: 1.0 });
 }
-const mathCaption = (segs) => { const f = () => mathCard(segs, CX, 1440, 50, runS(E0 + 0.45, 0.9)); if (DEFER) DEFER.push(f); else f(); };
+const mathSafeTop = () => (typeof SAFE !== 'undefined' ? SAFE.top : 240);
+const mathSafeBot = () => (typeof SAFE !== 'undefined' ? SAFE.bottom : 420);
+const mathCaption = (segs) => { const f = () => mathCard(segs, CX, H - mathSafeBot() - 60, 50, runS(E0 + 0.45, 0.9)); if (DEFER) DEFER.push(f); else f(); };
 // a small grey section tag, top left, with an underline that draws on
 const mathTag = (str) => {
-  const f = () => { const p = runS(E0 + 0.15, 0.7), w = textW(str, 40, { it: true }); writeText(str, 70, 300, 40, p, { align: 'left', it: true, color: MC.grey }); segLine(70, 318, 70 + w, 318, MC.greyD, 2.5, smoothM(p * 1.3 - 0.3)); };
+  const f = () => { const ty = mathSafeTop() + 60, p = runS(E0 + 0.15, 0.7), w = textW(str, 40, { it: true }); writeText(str, 70, ty, 40, p, { align: 'left', it: true, color: MC.grey }); segLine(70, ty + 18, 70 + w, ty + 18, MC.greyD, 2.5, smoothM(p * 1.3 - 0.3)); };
   if (DEFER) DEFER.push(f); else f();
 };
 

@@ -18,28 +18,44 @@ if (!piece || !out || !fr.length) { console.error('usage: node tools/tile.mjs <p
 const frames = fr.map(Number);
 const URL = pathToFileURL(path.resolve(piece.endsWith('.html') ? piece : path.join(piece, 'index.html'))).href + '?export=1' + (format ? `&format=${encodeURIComponent(format)}` : '');
 const b = await chromium.launch();
-const p = await b.newPage({ viewport: { width: 1080, height: 1920 } });
+const probe = await b.newPage();
+await probe.goto(URL);
+await probe.waitForFunction(() => window.TIMELINE && window.renderFrame, null, { timeout: 30000 });
+const { W, H, safe } = await probe.evaluate(() => ({
+  W: window.TIMELINE.width || 1080,
+  H: window.TIMELINE.height || 1920,
+  safe: window.TIMELINE.safe || null,
+}));
+await probe.close();
+const p = await b.newPage({ viewport: { width: W, height: H } });
 p.on('pageerror', (e) => console.error('PAGE ERROR:', e.message));
 p.on('console', (m) => console.error('console:', m.type(), m.text()));
 await p.goto(URL);
 await p.waitForFunction(() => window.TIMELINE && window.renderFrame, null, { timeout: 30000 });
 { const fo = await p.evaluate(() => window.FONTS_OK); if (fo !== undefined) console.log('fonts ok:', fo); }
-const res = await p.evaluate(async (frames) => {
-  const cols = Math.min(6, frames.length), rows = Math.ceil(frames.length / cols), s = 0.25;
-  const g = document.createElement('canvas'); g.width = cols * 270; g.height = rows * 480; const x = g.getContext('2d');
+const res = await p.evaluate(async ([frames, W, H, safe]) => {
+  const TW = W > H ? 480 : 270, TH = Math.round(TW * H / W), s = TW / W;
+  const cols = Math.min(6, frames.length), rows = Math.ceil(frames.length / cols);
+  const g = document.createElement('canvas'); g.width = cols * TW; g.height = rows * TH; const x = g.getContext('2d');
   const src = document.getElementById('c'); const ms = [], first = [];
   for (let i = 0; i < frames.length; i++) {
     const t0 = performance.now(); window.renderFrame(frames[i] / window.TIMELINE.fps); ms.push(performance.now() - t0);
-    const cx = (i % cols) * 270, cy = Math.floor(i / cols) * 480;
-    first.push(src.toDataURL()); x.drawImage(src, cx, cy, 270, 480);
-    x.fillStyle = 'rgba(255,0,0,0.18)'; x.fillRect(cx, cy + 1540 * s, 270, 380 * s); x.fillRect(cx + 950 * s, cy, 130 * s, 480);
+    const cx = (i % cols) * TW, cy = Math.floor(i / cols) * TH;
+    first.push(src.toDataURL()); x.drawImage(src, cx, cy, TW, TH);
+    if (safe && H > W) {
+      x.fillStyle = 'rgba(255,0,0,0.18)';
+      x.fillRect(cx, cy, TW, safe.top * s);
+      x.fillRect(cx, cy + (H - safe.bottom) * s, TW, safe.bottom * s);
+      x.fillRect(cx + (W - safe.right) * s, cy + safe.top * s, safe.right * s, (H - safe.top - safe.bottom) * s);
+    }
     x.fillStyle = '#000'; x.fillRect(cx, cy, 44, 16); x.fillStyle = '#fff'; x.font = '12px monospace'; x.fillText('f' + frames[i], cx + 3, cy + 12);
   }
   // determinism: every frame again, in reverse order (so each follows a different frame), compare pixels
   const bad = [];
   for (let i = frames.length - 1; i >= 0; i--) { window.renderFrame(frames[i] / window.TIMELINE.fps); if (src.toDataURL() !== first[i]) bad.push(frames[i]); }
   return { png: g.toDataURL('image/png').split(',')[1], ms, det: bad.length ? `false (frames ${bad.join(', ')} differ on a second render)` : true };
-}, frames);
+}, [frames, W, H, safe]);
+fs.mkdirSync(path.dirname(path.resolve(out)), { recursive: true });
 fs.writeFileSync(out, Buffer.from(res.png, 'base64'));
 console.log('ms/frame', res.ms.map((v) => v.toFixed(0)).join(' '), '| deterministic:', res.det);
 await b.close();

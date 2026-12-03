@@ -16,7 +16,7 @@
 // A supplied track's grid: TIMELINE.gridOffset (the first beat) shifts the 8th/16th grid; cuts pass within half a frame.
 // --format 1:1 reviews another format's render (renders/final-<w>x<h>.mp4 -> review-<w>x<h>/)
 //
-// The beat grid comes from TIMELINE.bpm (default 100): 8ths = 30/bpm s, 16ths = 15/bpm s.
+// The beat grid comes from TIMELINE.bpm (default 120): 8ths = 30/bpm s, 16ths = 15/bpm s.
 //
 // piece.json -> review.refs: { "<shot id>": ["ref-000.0s.jpg", "pieces/other-piece/review/shot01-sheet.jpg"] }
 //   a path with a slash resolves from where you run the tool (the project); a bare name is looked for in
@@ -93,8 +93,13 @@ const info = await page.evaluate(() => {
 const TXT = await textCheck(page, { safe: info.T.height > info.T.width ? info.T.safe || PIECE.review?.safe || { top: 240, bottom: 420, right: 140 } : null });
 await browser.close();
 const { T } = info;
-// another format than the main one: its own render and review folder
-if (FORMAT && FORMAT !== (PIECE.formats || [])[0]) { const suf = `-${T.width}x${T.height}`; VIDEO = path.join(ROOT, 'renders', `final${suf}.mp4`); REVIEW = path.join(ROOT, `review${suf}`); }
+// another format than the main one: its own render, frames and review folder
+const isMainFormat = !FORMAT || ((PIECE.formats || []).length
+  ? FORMAT === PIECE.formats[0]
+  : PIECE.format?.width === T.width && PIECE.format?.height === T.height);
+const suf = isMainFormat ? '' : `-${T.width}x${T.height}`;
+const FRAMES_DIR = path.join(ROOT, `frames${suf}`);
+if (suf) { VIDEO = path.join(ROOT, 'renders', `final${suf}.mp4`); REVIEW = path.join(ROOT, `review${suf}`); }
 fs.mkdirSync(REVIEW, { recursive: true });
 if (!fs.existsSync(VIDEO)) { console.error('no render at', VIDEO, '- run export.mjs first'); process.exit(1); }
 const FW = T.width || 1080, FH = T.height || 1080, VERTICAL = FH > FW;
@@ -110,6 +115,8 @@ for (let f = 1; f < nFrames; f++) diff.push(frameDiff(f - 1, f));
 const avg = (a) => a.reduce((x, y) => x + y, 0) / Math.max(1, a.length);
 
 // ---- contact sheets beside references
+const ffFilters = spawnSync('ffmpeg', ['-hide_banner', '-filters'], { encoding: 'utf8' }).stdout || '';
+const hasDrawtext = /\bdrawtext\b/.test(ffFilters);
 const FONTFILE = ['C:/Windows/Fonts/consolab.ttf', '/System/Library/Fonts/Menlo.ttc', '/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf'].find((f) => fs.existsSync(f));
 const font = FONTFILE ? `fontfile='${FONTFILE.replace(':', '\\:')}'` : "font='monospace'";
 const cellW = VERTICAL ? 270 : 360, cellH = Math.round((cellW * FH) / FW / 2) * 2, cols = 4;
@@ -117,18 +124,44 @@ const labelSize = Math.round(((VERTICAL ? 60 : 40) * FW) / 1080);
 const safeBoxes = VERTICAL
   ? `drawbox=x=0:y=0:w=iw:h=${SAFE.top}:color=red@0.22:t=fill,drawbox=x=0:y=ih-${SAFE.bottom}:w=iw:h=${SAFE.bottom}:color=red@0.22:t=fill,drawbox=x=iw-${SAFE.right}:y=${SAFE.top}:w=${SAFE.right}:h=ih-${SAFE.top + SAFE.bottom}:color=red@0.22:t=fill,`
   : '';
+const labelB = hasDrawtext ? null : await chromium.launch();
+const labelPage = labelB ? await labelB.newPage() : null;
+const stampLabels = async (imgPath, labels) => {
+  if (!labelPage || !labels.length) return;
+  const dataUrl = 'data:image/jpeg;base64,' + fs.readFileSync(imgPath).toString('base64');
+  const outB64 = await labelPage.evaluate(async ([url, items]) => {
+    const im = new Image(); im.src = url; await im.decode();
+    const c = document.createElement('canvas'); c.width = im.width; c.height = im.height;
+    const g = c.getContext('2d'); g.drawImage(im, 0, 0);
+    g.font = 'bold 14px monospace'; g.textBaseline = 'top';
+    for (const { x, y, text } of items) {
+      const w = g.measureText(text).width;
+      g.fillStyle = 'rgba(0,0,0,0.68)'; g.fillRect(x, y, w + 10, 20);
+      g.fillStyle = '#ffe033'; g.fillText(text, x + 5, y + 3);
+    }
+    return c.toDataURL('image/jpeg', 0.92).split(',')[1];
+  }, [dataUrl, labels]);
+  fs.writeFileSync(imgPath, Buffer.from(outB64, 'base64'));
+};
+const fmtHms = (sec) => {
+  const ms = Math.round(sec * 1000), h = Math.floor(ms / 3600000), m = Math.floor(ms / 60000) % 60, s = Math.floor(ms / 1000) % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${String(ms % 1000).padStart(3, '0')}`;
+};
 for (const shot of T.shots) {
-  const f0 = Math.round(shot.t0 * T.fps), f1 = Math.round(shot.t1 * T.fps) - 1;
+  const f0 = Math.round(shot.t0 * T.fps), f1 = Math.max(f0, Math.round(shot.t1 * T.fps) - 1);
   const picks = [];
   for (let k = 0; shot.t0 + k * 0.25 < shot.t1 - 1e-6; k++) picks.push(Math.min(f1, Math.max(f0, Math.round((shot.t0 + k * 0.25) * T.fps))));
+  if (!picks.length) picks.push(f0);
   const uniq = [...new Set(picks)], rows = Math.ceil(uniq.length / cols);
   const tag = `shot${String(shot.id).padStart(2, '0')}`;
   const sheet = path.join(REVIEW, `${tag}-sheet.jpg`);
   const sel = uniq.map((f) => `eq(n\\,${f})`).join('+');
-  let r = spawnSync('ffmpeg', ['-v', 'error', '-y', '-framerate', String(T.fps), '-start_number', '0', '-i', path.join(ROOT, 'frames', 'f%04d.png'),
-    '-vf', `${safeBoxes}drawtext=${font}:text='%{pts\\:hms}  f%{n}':x=14:y=14:fontsize=${labelSize}:fontcolor=yellow:box=1:boxcolor=black@0.65:boxborderw=6,select='${sel}',scale=${cellW}:${cellH},tile=${cols}x${rows}`,
+  const dt = hasDrawtext ? `drawtext=${font}:text='%{pts\\:hms}  f%{n}':x=14:y=14:fontsize=${labelSize}:fontcolor=yellow:box=1:boxcolor=black@0.65:boxborderw=6,` : '';
+  let r = spawnSync('ffmpeg', ['-v', 'error', '-y', '-framerate', String(T.fps), '-start_number', '0', '-i', path.join(FRAMES_DIR, 'f%04d.png'),
+    '-vf', `${safeBoxes}${dt}select='${sel}',scale=${cellW}:${cellH},tile=${cols}x${rows}`,
     '-frames:v', '1', '-q:v', '3', sheet], { stdio: 'inherit' });
   if (r.status !== 0) throw new Error('sheet failed for shot ' + shot.id);
+  if (!hasDrawtext) await stampLabels(sheet, uniq.map((f, idx) => ({ x: (idx % cols) * cellW + 6, y: Math.floor(idx / cols) * cellH + 6, text: `${fmtHms(f / T.fps)}  f${f}` })));
   const refs = (REF_FOR[shot.id] || []).map(refPath).filter((p) => fs.existsSync(p));
   const sheetW = cellW * cols, sheetH = cellH * rows;
   if (refs.length) {
@@ -142,19 +175,22 @@ for (const shot of T.shots) {
     const h = Math.max(sheetH, probeH.reduce((a, b) => a + b, 0));
     const scaled = refs.map((_, i) => `[${i + 1}:v]scale=540:${probeH[i]}[r${i}]`).join(';');
     const stack = refs.length > 1 ? `${refs.map((_, i) => `[r${i}]`).join('')}vstack=inputs=${refs.length}` : '[r0]null';
+    const refDt = hasDrawtext ? `,drawtext=${font}:text='REFERENCE':x=12:y=12:fontsize=34:fontcolor=white:box=1:boxcolor=black@0.7` : '';
     r = spawnSync('ffmpeg', ['-v', 'error', '-y', '-i', sheet, ...refs.flatMap((p) => ['-i', p]), '-filter_complex',
-      `[0:v]pad=${sheetW}:${h}:0:0:color=0x202020[s];${scaled};${stack},pad=540:${h}:0:0:color=0x202020,drawtext=${font}:text='REFERENCE':x=12:y=12:fontsize=34:fontcolor=white:box=1:boxcolor=black@0.7[refs];[s][refs]hstack=inputs=2`,
+      `[0:v]pad=${sheetW}:${h}:0:0:color=0x202020[s];${scaled};${stack},pad=540:${h}:0:0:color=0x202020${refDt}[refs];[s][refs]hstack=inputs=2`,
       '-frames:v', '1', '-q:v', '3', out], { stdio: 'inherit' });
     if (r.status !== 0) throw new Error('side-by-side failed for shot ' + shot.id);
+    if (!hasDrawtext) await stampLabels(out, [{ x: sheetW + 10, y: 10, text: 'REFERENCE' }]);
   }
   console.log(`shot ${shot.id} (${shot.title}): ${uniq.length} frames [${uniq.join(',')}] -> review/${tag}-sheet.jpg${refs.length ? ` + references/_review/${path.basename(ROOT)}/${tag}-vs-ref.jpg` : ''}`);
 }
+if (labelB) await labelB.close();
 
 // ---- cut timing
 const irisEnds = (T.cues?.irisClose || []).map(([, e]) => e);
-const E8 = 30 / (T.bpm || 100), E16 = E8 / 2, OFF = T.gridOffset || 0;   // OFF: a supplied track's first beat
+const E8 = 30 / (T.bpm || 120), E16 = E8 / 2, OFF = T.gridOffset || 0;   // OFF: a supplied track's first beat
 const gridFor = (c) => (T.fastFrom != null && c >= T.fastFrom - 1e-6 && (T.fastTo == null || c < T.fastTo - 1e-6) ? E16 : E8);   // 16ths inside [fastFrom, fastTo)
-console.log(`\nCUTS vs beat grid @ ${T.bpm || 100} BPM, ${T.fps}fps (8ths = ${+E8.toFixed(4)}s${T.fastFrom != null ? `; 16ths = ${+E16.toFixed(4)}s allowed from ${T.fastFrom}s${T.fastTo != null ? ` to ${T.fastTo}s` : ''}` : ''})`);
+console.log(`\nCUTS vs beat grid @ ${T.bpm || 120} BPM, ${T.fps}fps (8ths = ${+E8.toFixed(4)}s${T.fastFrom != null ? `; 16ths = ${+E16.toFixed(4)}s allowed from ${T.fastFrom}s${T.fastTo != null ? ` to ${T.fastTo}s` : ''}` : ''})`);
 console.log(' #   cut t     grid  grid#   nominal f  cut f   cut f t     err(f)  Δ@cut  peak(±2f)          shot change           result');
 let allPass = true;
 T.cuts.forEach((c, i) => {
@@ -211,7 +247,7 @@ if (T.narration && T.narration.length) {
     const words = n.text.trim().split(/\s+/).length, wps = words / (n.t1 - n.t0);
     const ok = wps <= 3.5 && n.t0 >= prevEnd && n.t1 <= loopT;
     densityOk = densityOk && ok; prevEnd = n.t1;
-    console.log(`${String(i + 1).padStart(2)}  ${n.t0.toFixed(2)}-${n.t1.toFixed(2)}s  ${String(words).padStart(5)}  ${wps.toFixed(2)}  ${String(info.shotOf[Math.min(T.frames - 1, Math.round(n.t0 * T.fps))]).padStart(4)}  "${n.text}"${ok ? '' : '  <-- too dense / overlapping'}`);
+    console.log(`${String(i + 1).padStart(2)}  ${n.t0.toFixed(2)}-${n.t1.toFixed(2)}s  ${String(words).padStart(5)}  ${wps.toFixed(2)}  ${String(info.shotOf[Math.max(0, Math.min(T.frames - 1, Math.round(n.t0 * T.fps)))]).padStart(4)}  "${n.text}"${ok ? '' : '  <-- too dense / overlapping'}`);
     for (const h of n.hits || []) {
       const hf = h.t * T.fps, near = boundaries.reduce((a, b) => (Math.abs(b.f - hf) < Math.abs(a.f - hf) ? b : a));
       const d = near.f - hf, pass = Math.abs(d) <= 2;
@@ -283,22 +319,22 @@ if (info.anchor) {
 // ---- format checks (grammar/FORMATS.md): the provable checks on the format's card
 if (T.format === 'F4') {
   const SR = 8000, WIN = SR / 10;
-  const pcm = spawnSync('ffmpeg', ['-v', 'error', '-i', path.join(ROOT, 'renders', 'audio.wav'), '-ac', '1', '-ar', String(SR), '-f', 's16le', '-'], { maxBuffer: 1 << 28 }).stdout;
+  const pcm = fs.existsSync(SOUND_WAV) ? spawnSync('ffmpeg', ['-v', 'error', '-i', SOUND_WAV, '-ac', '1', '-ar', String(SR), '-f', 's16le', '-'], { maxBuffer: 1 << 28 }).stdout : Buffer.alloc(0);
   const db = [];
   for (let o = 0; o + WIN * 2 <= pcm.length; o += WIN * 2) { let s = 0; for (let i = 0; i < WIN; i++) { const v = pcm.readInt16LE(o + i * 2) / 32768; s += v * v; } db.push(10 * Math.log10(s / WIN + 1e-12)); }
-  const beat = 60 / (T.bpm || 100), e8 = beat / 2;
-  const onGrid = T.cuts.filter((c) => Math.abs(c / e8 - Math.round(c / e8)) < 1e-6).length / T.cuts.length;
-  const rush = T.cues?.rush || [], rushOk = rush.length === 4 && rush.every((r, i) => !i || Math.abs(r - rush[i - 1] - beat) < 1e-6) && rush.every((r) => T.cuts.includes(r) || T.shots.some((s) => s.t0 === r));
-  const L = db.indexOf(Math.max(...db)), gift = (T.acts || []).find((a) => a.role === 'gift');
+  const beat = 60 / (T.bpm || 120), e8 = beat / 2;
+  const onGrid = T.cuts.length ? T.cuts.filter((c) => Math.abs((c - OFF) / e8 - Math.round((c - OFF) / e8)) * e8 * T.fps <= 0.5 + 1e-6).length / T.cuts.length : 0;
+  const rush = T.cues?.rush || [], rushOk = rush.length === 4 && rush.every((r, i) => !i || Math.abs(r - rush[i - 1] - beat) < 1e-4) && rush.every((r) => T.cuts.some((c) => Math.abs(c - r) < 1e-4) || T.shots.some((s) => Math.abs(s.t0 - r) < 1e-4));
+  const L = db.length ? db.indexOf(Math.max(...db)) : 0, gift = (T.acts || []).find((a) => a.role === 'gift');
   let run = 0, best = 0;
   for (let w = Math.max(0, L - 20); w < L; w++) { run = db[w] <= -40 ? run + 1 : 0; best = Math.max(best, run); }
   const loopDiff = frameDiff(nFrames - 1, 0), typical = avg(diff.slice(1, Math.min(40, nFrames)));
   const fc = [
-    [onGrid >= 0.8, `cuts on the ${T.bpm} BPM 8th grid: ${(onGrid * 100).toFixed(0)}% (needs >= 80%)`],
+    [onGrid >= 0.8, `cuts on the ${T.bpm || 120} BPM 8th grid: ${(onGrid * 100).toFixed(0)}% (needs >= 80%)`],
     [loopDiff <= typical, `flash-forward loop: last-vs-first diff ${loopDiff.toFixed(2)} <= typical ${typical.toFixed(2)}`],
     [rushOk, `rush: ${rush.length} cuts one beat apart (${rush.join(', ')})`],
     [best >= 4, `silence before the payoff: ${(best / 10).toFixed(1)}s at <= -40 dBFS in the 2s before the loudest window (needs >= 0.4s)`],
-    [!!gift && L / 10 >= gift.t0 && L / 10 < gift.t1, `loudest 100ms window at ${(L / 10).toFixed(1)}s (${db[L].toFixed(1)} dBFS) falls in the payoff act ${gift ? gift.t0 + '-' + gift.t1 + 's' : '-'}`],
+    [!!gift && db.length > 0 && L / 10 >= gift.t0 && L / 10 < gift.t1, `loudest 100ms window at ${(L / 10).toFixed(1)}s (${db.length ? db[L].toFixed(1) : 'n/a'} dBFS) falls in the payoff act ${gift ? gift.t0 + '-' + gift.t1 + 's' : '-'}`],
   ];
   console.log('\nFORMAT F4 (mission) checks, grammar/FORMATS.md');
   for (const [ok, text] of fc) console.log(`  ${ok ? 'PASS' : 'FAIL'}  ${text}`);
@@ -306,10 +342,10 @@ if (T.format === 'F4') {
 }
 if (T.format === 'F2') {
   const SR = 8000, WIN = SR / 10;
-  const pcm = spawnSync('ffmpeg', ['-v', 'error', '-i', path.join(ROOT, 'renders', 'audio.wav'), '-ac', '1', '-ar', String(SR), '-f', 's16le', '-'], { maxBuffer: 1 << 28 }).stdout;
+  const pcm = fs.existsSync(SOUND_WAV) ? spawnSync('ffmpeg', ['-v', 'error', '-i', SOUND_WAV, '-ac', '1', '-ar', String(SR), '-f', 's16le', '-'], { maxBuffer: 1 << 28 }).stdout : Buffer.alloc(0);
   const db = [];
   for (let o = 0; o + WIN * 2 <= pcm.length; o += WIN * 2) { let s = 0; for (let i = 0; i < WIN; i++) { const v = pcm.readInt16LE(o + i * 2) / 32768; s += v * v; } db.push(10 * Math.log10(s / WIN + 1e-12)); }
-  const e8 = 30 / (T.bpm || 100), k = SW / FW;
+  const e8 = 30 / (T.bpm || 120), k = SW / FW;
   // hard cuts: coarse 8x8-px cells of the 96-wide frames; a cut changes most cells at once
   const CB = 8, cw = Math.floor(SW / CB), ch = Math.floor(SH / CB);
   const cells = (f) => { const c = new Float32Array(cw * ch); for (let y = 0; y < ch * CB; y++) for (let x = 0; x < cw * CB; x++) c[Math.floor(y / CB) * cw + Math.floor(x / CB)] += raw[f * PX + y * SW + x] / (CB * CB); return c; };
@@ -318,21 +354,22 @@ if (T.format === 'F2') {
   // the stage: pixels outside the screen and text boxes barely change from frame to frame
   const ign = (T.stage?.ignore || []).map(([x, y, w, h]) => [x * k, y * k, (x + w) * k, (y + h) * k]);
   const mask = []; for (let y = 0; y < SH; y++) for (let x = 0; x < SW; x++) if (!ign.some(([a, b, c, d]) => x >= a - 1 && x <= c + 1 && y >= b - 1 && y <= d + 1)) mask.push(y * SW + x);
-  let still = 0; for (let f = 1; f < nFrames; f++) { let d = 0; for (const i of mask) d += Math.abs(raw[f * PX + i] - raw[(f - 1) * PX + i]); if (d / mask.length < 2) still++; }
+  let still = 0; for (let f = 1; f < nFrames; f++) { let d = 0; for (const i of mask) d += Math.abs(raw[f * PX + i] - raw[(f - 1) * PX + i]); if (d / Math.max(1, mask.length) < 2) still++; }
   // the counter: ink in its box
   const [cx0, cy0, cw0, ch0] = (T.stage?.counter || [0, 0, 0, 0]).map((v) => Math.round(v * k));
-  let present = 0; for (let f = 0; f < nFrames; f++) { let mn = 255; for (let y = cy0; y < cy0 + ch0; y++) for (let x = cx0; x < cx0 + cw0; x++) mn = Math.min(mn, raw[f * PX + y * SW + x]); if (mn < 110) present++; }
-  const morphs = T.morphs || [], onGrid = morphs.every((m) => Math.abs(m / e8 - Math.round(m / e8)) < 1e-6);
-  const L = db.indexOf(Math.max(...db)), gift = (T.acts || []).find((a) => a.role === 'gift');
+  const xLo = Math.max(0, cx0), xHi = Math.min(SW, cx0 + cw0), yLo = Math.max(0, cy0), yHi = Math.min(SH, cy0 + ch0);
+  let present = 0; for (let f = 0; f < nFrames; f++) { let mn = 255; for (let y = yLo; y < yHi; y++) for (let x = xLo; x < xHi; x++) mn = Math.min(mn, raw[f * PX + y * SW + x]); if (mn < 110) present++; }
+  const morphs = T.morphs || [], onGrid = morphs.every((m) => Math.abs((m - OFF) / e8 - Math.round((m - OFF) / e8)) * e8 * T.fps <= 0.5 + 1e-6);
+  const L = db.length ? db.indexOf(Math.max(...db)) : 0, gift = (T.acts || []).find((a) => a.role === 'gift');
   let run = 0, best = 0;
   for (let w = Math.max(0, L - 20); w < L; w++) { run = db[w] <= -40 ? run + 1 : 0; best = Math.max(best, run); }
   const fc = [
     [T.cuts.length === 0 && hard.length === 0, `no hard cuts: ${T.cuts.length} listed, ${hard.length} frames change > 50% of coarse cells${hard.length ? ' (' + hard.slice(0, 8).join(', ') + ')' : ''} (max ${(maxShare * 100).toFixed(0)}%)`],
-    [still / (nFrames - 1) >= 0.85, `the stage holds: ${(100 * still / (nFrames - 1)).toFixed(0)}% of frames with the stage (outside the screen and text) still (needs >= 85%)`],
-    [morphs.length >= 4 && onGrid, `morph bridges: ${morphs.length} (${morphs.join(', ')}s), ${onGrid ? 'all' : 'not all'} on the ${T.bpm} BPM 8th grid (needs >= 4)`],
+    [still / Math.max(1, nFrames - 1) >= 0.85, `the stage holds: ${(100 * still / Math.max(1, nFrames - 1)).toFixed(0)}% of frames with the stage (outside the screen and text) still (needs >= 85%)`],
+    [morphs.length >= 4 && onGrid, `morph bridges: ${morphs.length} (${morphs.join(', ')}s), ${onGrid ? 'all' : 'not all'} on the ${T.bpm || 120} BPM 8th grid (needs >= 4)`],
     [present / nFrames >= 0.8, `counter present: ${(100 * present / nFrames).toFixed(0)}% of frames (needs >= 80%)`],
     [best >= 4, `silence before the payoff: ${(best / 10).toFixed(1)}s at <= -40 dBFS in the 2s before the loudest window (needs >= 0.4s)`],
-    [!!gift && L / 10 >= gift.t0 && L / 10 < gift.t1, `loudest 100ms window at ${(L / 10).toFixed(1)}s (${db[L].toFixed(1)} dBFS) falls in the payoff act ${gift ? gift.t0 + '-' + gift.t1 + 's' : '-'}`],
+    [!!gift && db.length > 0 && L / 10 >= gift.t0 && L / 10 < gift.t1, `loudest 100ms window at ${(L / 10).toFixed(1)}s (${db.length ? db[L].toFixed(1) : 'n/a'} dBFS) falls in the payoff act ${gift ? gift.t0 + '-' + gift.t1 + 's' : '-'}`],
   ];
   console.log('\nFORMAT F2 (fixed-stage chronology) checks, grammar/FORMATS.md');
   for (const [ok, text] of fc) console.log(`  ${ok ? 'PASS' : 'FAIL'}  ${text}`);

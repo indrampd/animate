@@ -18,7 +18,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const USAGE = 'usage: node tools/voice.mjs pieces/<name> [--edge-tts] [--voice en-US-AriaNeural] [--scratch] [--model small.en] [--rate 0]';
+const USAGE = 'usage: node tools/voice.mjs pieces/<name> [--edge-tts] [--voice en-US-AriaNeural] [--scratch] [--model small.en] [--lang auto] [--rate 0]';
 const argv = process.argv.slice(2);
 if (argv.includes('--help') || argv.includes('-h')) {
   console.log(USAGE);
@@ -26,7 +26,8 @@ if (argv.includes('--help') || argv.includes('-h')) {
   console.log('  --edge-tts       Synthesize missing line takes with edge-tts (pip install edge-tts)');
   console.log('  --voice <name>   Edge-TTS voice name (default: en-US-AriaNeural, or script.json voice)');
   console.log('  --scratch        Synthesize missing lines with OS speech for timing only');
-  console.log('  --model <name>   faster-whisper model for word alignment (default: small.en)');
+  console.log('  --model <name>   faster-whisper model for word alignment (default: small.en, or small for non-en)');
+  console.log('  --lang <code>    Whisper language code or "auto" (default: derived from voice or auto)');
   console.log('  --rate <val>     Speech rate (e.g. +10%, -5%, or numeric offset for SAPI/Edge-TTS)');
   process.exit(0);
 }
@@ -83,6 +84,7 @@ function decode(file) {
 }
 
 const lead = S.lead ?? 0.8, tail = S.tail ?? 1.5;
+if (!S.lines || !S.lines.length) { console.error('script.json has no lines'); process.exit(1); }
 const parts = [], lines = [];
 let t = lead;
 for (const [i, L] of S.lines.entries()) {
@@ -118,9 +120,14 @@ const wav = path.join(VDIR, 'voice.wav');
 fs.writeFileSync(wav, Buffer.concat([hdr, out]));
 
 // ---- word times: what the recogniser heard, matched to the script's words line by line
-const norm = (w) => w.toLowerCase().replace(/[^a-z0-9]/g, '');
+const norm = (w) => w.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+const refVoice = cliVoice || S.voice || '';
+const cliLang = opt('--lang', null);
+const inferredLang = cliLang || (refVoice.includes('-') ? refVoice.split('-')[0].toLowerCase() : null);
+const whisperModel = opt('--model', inferredLang && inferredLang !== 'en' ? 'small' : 'small.en');
+const pyArgs = [path.join(HERE, 'voice_words.py'), wav, '--model', whisperModel, ...(inferredLang ? ['--lang', inferredLang] : [])];
 let heard = null;
-const py = spawnSync(process.platform === 'win32' ? 'python' : 'python3', [path.join(HERE, 'voice_words.py'), wav, '--model', opt('--model', 'small.en')], { maxBuffer: 1 << 26 });
+const py = spawnSync(process.platform === 'win32' ? 'python' : 'python3', pyArgs, { maxBuffer: 1 << 26 });
 if (py.status === 0) { try { heard = JSON.parse(py.stdout.toString().trim().split('\n').pop()); } catch { heard = null; } }
 if (!heard) console.warn('word times: faster-whisper unavailable (pip install faster-whisper) — estimating from the letters');
 let matched = 0, totalWords = 0;

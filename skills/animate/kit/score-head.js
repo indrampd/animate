@@ -6,7 +6,7 @@
 // =====================================================================
 // live preview: rAF on the 24fps grid; click to hear the score (?t=1.5 freezes a frame)
 const QS = new URLSearchParams(location.search);
-const LIVE = { audio: null, t0: 0, start: performance.now() };
+const LIVE = { audio: null, loading: false, t0: 0, start: performance.now() };
 if (!QS.has('export')) {
   const cv = document.getElementById('c');
   if (QS.has('t')) renderFrame(parseFloat(QS.get('t')));
@@ -20,12 +20,15 @@ if (!QS.has('export')) {
     requestAnimationFrame(tick);
   }
   cv.addEventListener('click', async () => {
-    if (LIVE.audio || typeof buildScore !== 'function') return;
-    const ac = new AudioContext(), score = await buildScore(ac.sampleRate);
-    const buf = ac.createBuffer(2, score.left.length, score.sampleRate);
-    buf.copyToChannel(score.left, 0); buf.copyToChannel(score.right, 1);
-    const src = ac.createBufferSource(); src.buffer = buf; src.loop = true; src.connect(ac.destination);
-    LIVE.t0 = ac.currentTime + 0.05; src.start(LIVE.t0); LIVE.audio = ac;
+    if (LIVE.audio || LIVE.loading || typeof buildScore !== 'function') return;
+    LIVE.loading = true;
+    try {
+      const ac = new AudioContext(), score = await buildScore(ac.sampleRate);
+      const buf = ac.createBuffer(2, score.left.length, score.sampleRate);
+      buf.copyToChannel(score.left, 0); buf.copyToChannel(score.right, 1);
+      const src = ac.createBufferSource(); src.buffer = buf; src.loop = true; src.connect(ac.destination);
+      LIVE.t0 = ac.currentTime + 0.05; src.start(LIVE.t0); LIVE.audio = ac;
+    } finally { LIVE.loading = false; }
   });
 }
 
@@ -80,7 +83,7 @@ async function buildScore(sampleRate = 48000, part = 'mix', normIn = null) {
   dip.type = 'peaking'; dip.frequency.value = 2500; dip.Q.value = 1;
   duck.connect(dip); dip.connect(musicBus);
   const lines = [];
-  for (const n of TIMELINE.narration) { const L = lines[lines.length - 1]; if (L && n.t0 - L.t1 < 0.29) L.t1 = n.t1; else lines.push({ t0: n.t0, t1: n.t1 }); }
+  for (const n of TIMELINE.narration || []) { const L = lines[lines.length - 1]; if (L && n.t0 - L.t1 < 0.29) L.t1 = n.t1; else lines.push({ t0: n.t0, t1: n.t1 }); }
   const DUCK = 10 ** (-3 / 20);
   duck.gain.setValueAtTime(1, 0); dip.gain.setValueAtTime(0, 0);
   for (const L of lines) {
@@ -111,7 +114,7 @@ async function buildScore(sampleRate = 48000, part = 'mix', normIn = null) {
     lp.connect(g); out(g, pan, send);
   }
   function noiseHit(t, dur, type, freq, q, vel, pan = 0, send = 0, sweepTo = 0) {
-    const src = ac.createBufferSource(); src.buffer = noise;
+    const src = ac.createBufferSource(); src.buffer = noise; src.loop = true;
     const f = ac.createBiquadFilter(); f.type = type; f.Q.value = q; f.frequency.setValueAtTime(freq, t);
     if (sweepTo) f.frequency.exponentialRampToValueAtTime(sweepTo, t + dur);
     const g = ac.createGain(); env(g, t, Math.min(0.004, dur * 0.3), vel, dur);
@@ -145,17 +148,21 @@ async function buildScore(sampleRate = 48000, part = 'mix', normIn = null) {
 
   // ---- v2 instruments built from the helpers above
   function pad(t0, t1, notes, peak, o = {}) {
+    const dur = Math.max(0.02, t1 - t0), pk = Math.max(0.0002, peak);
+    const att = Math.min(o.att ?? 0.4, dur * 0.45), rel = Math.min(o.rel ?? 0.3, dur * 0.45);
     const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = o.cut ?? 1200; lp.Q.value = 0.7;
-    const g = ac.createGain(), hold = o.swellTo ?? peak;
-    g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(peak, t0 + (o.att ?? 0.4));
-    if (o.swellTo) g.gain.linearRampToValueAtTime(o.swellTo, o.swellAt);
-    g.gain.setValueAtTime(hold, t1 - (o.rel ?? 0.3)); g.gain.exponentialRampToValueAtTime(0.0001, t1);
+    const g = ac.createGain(), hold = Math.max(0.0002, o.swellTo ?? pk);
+    g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(pk, t0 + att);
+    if (o.swellTo != null && o.swellAt != null && o.swellAt > t0 + att && o.swellAt < t1 - rel) g.gain.linearRampToValueAtTime(hold, o.swellAt);
+    g.gain.setValueAtTime(hold, t1 - rel); g.gain.exponentialRampToValueAtTime(0.0001, t1);
     notes.forEach((n, i) => { for (const det of [-7, 7]) { const oo = osc(o.type ?? 'sawtooth', nz(n), t0, t1 + 0.05); oo.detune.value = det + i; oo.connect(lp); } });
     lp.connect(g); out(g, o.pan ?? 0, o.send ?? 0.4);
   }
   function drone(t0, t1, f, peak, o = {}) {
-    const g = ac.createGain(); g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(peak, t0 + (o.att ?? 0.5));
-    g.gain.setValueAtTime(peak, t1 - (o.rel ?? 0.4)); g.gain.exponentialRampToValueAtTime(0.0001, t1);
+    const dur = Math.max(0.02, t1 - t0), pk = Math.max(0.0002, peak);
+    const att = Math.min(o.att ?? 0.5, dur * 0.45), rel = Math.min(o.rel ?? 0.4, dur * 0.45);
+    const g = ac.createGain(); g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(pk, t0 + att);
+    g.gain.setValueAtTime(pk, t1 - rel); g.gain.exponentialRampToValueAtTime(0.0001, t1);
     osc('sine', f, t0, t1 + 0.05).connect(g); out(g, 0, 0);
   }
   const claudeMotif = (t, notes, vel) => notes.forEach(([n, dt], i) => pluck(t + dt, nz(n), vel, -0.15 + i * 0.1, 0.6, 1300, 0.35));

@@ -71,7 +71,8 @@ function lowres(res, draw, o = {}) {
   const c = pixCanvas(w, h, keep.depth), g = c.getContext('2d');
   g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'; g.filter = 'none'; g.imageSmoothingEnabled = false;
   g.clearRect(0, 0, w, h);
-  Object.assign(PIX, { z: m.a, tx: Math.round(m.e / s), ty: Math.round(m.f / s), s, w, h, depth: keep.depth + 1 });
+  const z = Math.sqrt(Math.abs(m.a * m.d - m.b * m.c)) || 1;
+  Object.assign(PIX, { z, tx: Math.round(m.e / s), ty: Math.round(m.f / s), s, w, h, depth: keep.depth + 1 });
   ctx = g;
   try { draw(w, h); if (o.fx) pixFX(g, w, h, o.fx); } finally { ctx = saved; Object.assign(PIX, keep); }
   ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = o.al ?? 1; ctx.imageSmoothingEnabled = false;
@@ -263,6 +264,11 @@ function pixText(str, x, y, c, o = {}) {
       }
     }
   };
+  const tc = typeof window !== 'undefined' && window.__TEXTCHECK__, vis = s.slice(0, n);
+  if (tc && n > 0 && vis.trim()) {
+    const [sx0, sy0] = pixToScreen(x0, y0), [sx1, sy1] = pixToScreen(x0 + pixTextW(vis, sc), y0 + 7 * sc);
+    tc.push(vis, [[sx0, sy0], [sx1, sy0], [sx1, sy1], [sx0, sy1]]);
+  }
   if (o.shadow) draw(x0 + sc, y0 + sc, o.shadow);
   draw(x0, y0, c);
   if (o.cursor && n < s.length && B % 4 < 2) prect(x0 + n * 6 * sc, y0, 5 * sc, 7 * sc, o.cursor === true ? c : o.cursor);
@@ -381,13 +387,15 @@ function pixBox(x, y, w, h, o = {}) {
 // ---------------------------------------------------------------------
 const pixDefer = (f) => { if (DEFER) DEFER.push(f); else f(); };
 const curRes = (o) => o.res ?? (PIX.depth > 0 ? [PIX.w, PIX.h] : resOf(8));
+const pixSafeTop = () => (typeof SAFE !== 'undefined' ? SAFE.top : 240);
+const pixSafeBot = () => (typeof SAFE !== 'undefined' ? SAFE.bottom : 420);
 function pixCaption(str, o = {}) {
   const res = curRes(o);
   pixDefer(() => {
     if (TT < E0 + (o.at ?? 0.45)) return;
     lowres(res, (w) => {
       const s = W / w, sc = o.scale ?? 1, tw = pixTextW(str, sc), bw = tw + 6 * sc, bh = 7 * sc + 6 * sc;
-      const x0 = Math.round((o.cx ?? CX) / s - bw / 2), y0 = Math.round((o.y ?? 1440) / s - bh / 2);
+      const x0 = Math.round((o.cx ?? CX) / s - bw / 2), y0 = Math.round((o.y ?? (H - pixSafeBot() - 60)) / s - bh / 2);
       pixBox(x0, y0, bw, bh, { bg: o.bg ?? PAL16.ink, edge: o.edge ?? PAL16.white, shadow: o.shadow });
       const n = Math.floor(ev(E0 + (o.at ?? 0.45), o.dur ?? 0.6) * str.length + 1e-6);
       pixText(str, x0 + 3 * sc, y0 + 3 * sc, o.fg ?? PAL16.white, { scale: sc, count: n, cursor: o.cursor ?? true });
@@ -400,7 +408,7 @@ function pixTag(str, o = {}) {
     const t0 = E0 + (o.at ?? 0.2); if (TT < t0) return;
     lowres(res, (w) => {
       const s = W / w, sc = (o.scale ?? 1) * (TT < t0 + 0.08 ? 2 : 1), bw = pixTextW(str, sc) + 6 * sc, bh = 13 * sc;
-      const x0 = Math.round((o.x ?? 70) / s), y0 = Math.round((o.y ?? 290) / s);
+      const x0 = Math.round((o.x ?? 70) / s), y0 = Math.round((o.y ?? (pixSafeTop() + 50)) / s);
       pixBox(x0, y0, bw, bh, { bg: o.bg ?? PAL16.ink, edge: o.edge ?? PAL16.yellow, shadow: o.shadow });
       pixText(str, x0 + 3 * sc, y0 + 3 * sc, o.fg ?? PAL16.yellow, { scale: sc });
     });
@@ -417,10 +425,11 @@ const eraLook = (e) => (typeof ERA_POST !== 'undefined' && ERA_POST[Math.max(0, 
 // an era's palette (ERA_POST[e].pal; default every kit colour): what the backdrop and the blob may dither with.
 // The paper itself is snapped to it too, so a handheld era fades to its own darkest green, not to the ink.
 function eraPal(...es) { const out = []; for (const e of es) { const p = eraLook(e)?.pal; out.push(...(p ? (Array.isArray(p) ? p : Object.values(p)) : PIX_ALL)); } return out; }
+const pixBridgeM = (r) => r.m ?? (r.d != null ? r.d / 3 : 0.2);
 function gridAt(t) {
-  const br = typeof BRIDGES !== 'undefined' ? BRIDGES.find((r) => Math.abs(t - r.tc) < 0.2 + 1e-6) : null;
+  const br = typeof BRIDGES !== 'undefined' ? BRIDGES.find((r) => Math.abs(t - r.tc) < pixBridgeM(r) + 1e-6) : null;
   if (!br) return gridOfEra(Math.max(0, eraAt(t)));
-  const a = gridOfEra(eraAt(br.tc - 0.01)), b = gridOfEra(eraAt(br.tc + 0.01)), want = a * (b / a) ** EZ.io(seg(t, br.tc - 0.2, br.tc + 0.2));
+  const m = pixBridgeM(br), a = gridOfEra(eraAt(br.tc - 0.01)), b = gridOfEra(eraAt(br.tc + 0.01)), want = a * (b / a) ** EZ.io(seg(t, br.tc - m, br.tc + m));
   return PIX_GRIDS.reduce((best, v) => (Math.abs(Math.log(v / want)) < Math.abs(Math.log(best / want)) ? v : best));
 }
 // outline P (screen coords) rasterised on a G-px grid: { M (1 = inside), cols, rows }
@@ -505,7 +514,7 @@ const STYLE = {
   },
   blob(P, c, key) {   // the morphing shape as chunky pixels: the grid steps from one era's resolution to the next
     const G = gridAt(TT), m = gridMask(P, G), { M, cols, rows } = m;
-    const br = typeof BRIDGES !== 'undefined' ? BRIDGES.find((r) => Math.abs(TT - r.tc) < 0.2 + 1e-6) : null, bp = br ? eraPal(eraAt(br.tc - 0.01), eraAt(br.tc + 0.01)) : eraPal(eraAt(TT));
+    const br = typeof BRIDGES !== 'undefined' ? BRIDGES.find((r) => Math.abs(TT - r.tc) < pixBridgeM(r) + 1e-6) : null, bp = br ? eraPal(eraAt(br.tc - 0.01), eraAt(br.tc + 0.01)) : eraPal(eraAt(TT));
     let sx = 0, sy = 0, n = 0;
     for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) if (M[j * cols + i]) { sx += i; sy += j; n++; }
     if (!n) return;

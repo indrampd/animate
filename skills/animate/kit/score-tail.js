@@ -12,7 +12,7 @@
   let k = normIn?.k, g = normIn?.g;
   if (!g) {
     let sum = 0; for (let i = 0; i < N; i++) sum += (L[i] * L[i] + Rr[i] * Rr[i]) / 2;
-    k = 10 ** (-17 / 20) / Math.sqrt(sum / N || 1e-12);
+    k = Math.min(8, 10 ** (-17 / 20) / Math.sqrt(sum / N || 1e-12));
     const ceil = 0.89; g = new Float32Array(N);
     for (let i = 0; i < N; i++) { const p = Math.max(Math.abs(L[i]), Math.abs(Rr[i])) * k; g[i] = p > ceil ? ceil / p : 1; }
     const att = Math.exp(-1 / (0.0015 * sampleRate)), rel = Math.exp(-1 / (0.09 * sampleRate));

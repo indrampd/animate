@@ -36,6 +36,7 @@ agy --agent animate-director
 - **Node.js 18+**
 - **Playwright + Chromium**: `npm i -g playwright && npx playwright install chromium`
 - **FFmpeg** on `PATH`
+- Optional **numpy** (`pip install numpy`) for reference video analysis (`tools/measure/shotlog.py`)
 - Optional **faster-whisper** (`pip install faster-whisper`) for word-level voice-over alignment
 - Optional **edge-tts** (`pip install edge-tts`) for zero-key neural voice-over synthesis via `tools/voice.mjs --edge-tts`
 

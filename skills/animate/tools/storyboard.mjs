@@ -19,10 +19,16 @@ await page.waitForFunction(() => window.TIMELINE && window.renderFrame);
 await page.evaluate(() => document.fonts.ready);
 const t0 = Date.now();
 const url = await page.evaluate(() => window.renderBoard().toDataURL('image/png'));
+fs.mkdirSync(path.dirname(path.resolve(out)), { recursive: true });
 fs.writeFileSync(out, Buffer.from(url.split(',')[1], 'base64'));
 console.log('board', out, (Date.now() - t0) + 'ms');
 for (const n of panels) {
-  const u = await page.evaluate((k) => { const c = document.createElement('canvas'); c.width = TIMELINE.width; c.height = TIMELINE.height; ctx = c.getContext('2d'); drawPanel(k, 1); return c.toDataURL('image/png'); }, Number(n) - 1);
+  const idx = Number(n) - 1;
+  const u = await page.evaluate((k) => {
+    if (!TIMELINE.board || k < 0 || k >= TIMELINE.board.length) return null;
+    const c = document.createElement('canvas'); c.width = TIMELINE.width; c.height = TIMELINE.height; ctx = c.getContext('2d'); drawPanel(k, 1); return c.toDataURL('image/png');
+  }, idx);
+  if (!u) { console.error(`panel ${n} out of range`); process.exitCode = 1; continue; }
   const p = out.replace(/\.png$/, `-p${n}.png`); fs.writeFileSync(p, Buffer.from(u.split(',')[1], 'base64')); console.log('panel', p);
 }
 await browser.close();

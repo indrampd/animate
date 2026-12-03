@@ -40,15 +40,28 @@ function starPts(x, y, r, n, r0 = -Math.PI / 2, m = 96) {
 const SP = (x, y, r, n) => ({ spark: [x, y, r, n] });
 const shapeOf = (s) => (s.spark ? { P: (STYLE.heroPts || starPts)(...s.spark), c: STYLE.heroColor, spark: s.spark } : s);
 function byAngle(P, m = 96) {   // resample a closed outline to m points by angle around its centroid
+  if (!P || !P.length) return { P: [], c: [0, 0] };
   const c = P.reduce((a, p) => [a[0] + p[0] / P.length, a[1] + p[1] / P.length], [0, 0]), Q = resample(P, true, 4), out = [];
   for (let i = 0; i < m; i++) {
-    const a = -Math.PI + i / m * TAU; let best = null, bd = 1e9;
+    const a = -Math.PI + i / m * TAU; let best = [Q[0][0], Q[0][1], 0], bd = 1e9;
     for (const q of Q) { let d = Math.atan2(q[1] - c[1], q[0] - c[0]) - a; d = Math.abs(Math.atan2(Math.sin(d), Math.cos(d))); const r = Math.hypot(q[0] - c[0], q[1] - c[1]); if (d < bd - 1e-4 || (Math.abs(d - bd) < 1e-4 && r > best[2])) { bd = d; best = [q[0], q[1], r]; } }
     out.push([best[0], best[1]]);
   }
   return { P: out, c };
 }
-const mixHex = (a, b, u) => { const p = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)); const x = p(a), y = p(b); return `rgb(${x.map((v, i) => Math.round(lerp(v, y[i], u))).join(',')})`; };
+function mixHex(a, b, u) {
+  const p = (c) => {
+    const s = String(c).trim();
+    if (s[0] === '#') {
+      const h = s.length === 4 ? s.slice(1).split('').map((x) => x + x).join('') : s.slice(1, 7);
+      return [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16));
+    }
+    const m = s.match(/[\d.]+/g);
+    return m && m.length >= 3 ? m.slice(0, 3).map(Number) : [0, 0, 0];
+  };
+  const x = p(a), y = p(b);
+  return `rgb(${x.map((v, i) => Math.round(lerp(v, y[i], u))).join(',')})`;
+}
 function maskK(P) {   // how far the window must scale about its centroid to cover the frame
   const c = P.reduce((a, p) => [a[0] + p[0] / P.length, a[1] + p[1] / P.length], [0, 0]);
   const rmin = Math.max(8, Math.min(...byAngle(P, 48).P.map((p) => Math.hypot(p[0] - c[0], p[1] - c[1]))));
